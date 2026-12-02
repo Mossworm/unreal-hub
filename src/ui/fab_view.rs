@@ -9,15 +9,19 @@ use crate::ui::theme::Theme;
 use crate::util::ResultExt;
 use anyhow::Result;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ObjectFit, Render,
-    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, hsla, img,
-    prelude::*, rems, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ObjectFit, Pixels,
+    Render, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, canvas, div, hsla,
+    img, prelude::*, px, rems, uniform_list,
 };
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
 const MAX_THUMBNAIL_DOWNLOADS: usize = 6;
+const CARD_MIN_WIDTH_REMS: f32 = 15.0;
+const CARD_GAP_REMS: f32 = 0.75;
+const SCROLLBAR_GUTTER_REMS: f32 = 0.75;
+const THUMBNAIL_ASPECT_RATIO: f32 = 16.0 / 9.0;
 
 enum Thumbnail {
     Loading { _task: Task<()> },
@@ -32,6 +36,12 @@ enum Activity {
     SigningIn,
     Loading,
     SigningOut,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LibraryLayout {
+    Grid,
+    List,
 }
 
 enum Outcome {
@@ -60,6 +70,8 @@ pub struct FabView {
     code_input: Entity<TextInput>,
     search: Entity<TextInput>,
     scroll_handle: UniformListScrollHandle,
+    grid_width: Pixels,
+    layout: LibraryLayout,
     task: Option<Task<()>>,
     thumbnails: HashMap<String, Thumbnail>,
     _subscriptions: Vec<Subscription>,
@@ -119,6 +131,8 @@ impl FabView {
             code_input,
             search,
             scroll_handle: UniformListScrollHandle::new(),
+            grid_width: px(0.),
+            layout: LibraryLayout::List,
             task: None,
             thumbnails: HashMap::new(),
             _subscriptions: subscriptions,
@@ -228,6 +242,15 @@ impl FabView {
             })
             .map(|(index, _)| index)
             .collect();
+        cx.notify();
+    }
+
+    fn toggle_layout(&mut self, cx: &mut Context<Self>) {
+        self.layout = match self.layout {
+            LibraryLayout::Grid => LibraryLayout::List,
+            LibraryLayout::List => LibraryLayout::Grid,
+        };
+        self.scroll_to_top();
         cx.notify();
     }
 
@@ -406,6 +429,20 @@ impl FabView {
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 )
                 .child(
+                    IconButton::new(
+                        "fab-toggle-layout",
+                        match self.layout {
+                            LibraryLayout::Grid => Icon::ViewList,
+                            LibraryLayout::List => Icon::ViewGrid,
+                        },
+                    )
+                    .tooltip(match self.layout {
+                        LibraryLayout::Grid => tr!("리스트형으로 보기", "Show as List"),
+                        LibraryLayout::List => tr!("카드형으로 보기", "Show as Cards"),
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_layout(cx))),
+                )
+                .child(
                     Button::new("fab-sign-out", tr!("로그아웃", "Sign Out"))
                         .ghost()
                         .disabled(busy)
@@ -563,8 +600,8 @@ impl FabView {
         });
     }
 
-    fn request_thumbnails(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
-        let wanted: Vec<String> = range
+    fn request_thumbnails(&mut self, positions: Range<usize>, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = positions
             .filter_map(|position| self.visible.get(position))
             .filter_map(|index| self.items.get(*index)?.thumbnail_url.clone())
             .collect();
@@ -727,7 +764,7 @@ impl FabView {
             .into_any_element()
     }
 
-    fn render_rows(
+    fn render_list_rows(
         &mut self,
         range: Range<usize>,
         theme: &Theme,
@@ -743,7 +780,177 @@ impl FabView {
             .collect()
     }
 
-    fn render_library(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn set_grid_width(&mut self, width: Pixels, cx: &mut Context<Self>) {
+        if self.grid_width != width {
+            self.grid_width = width;
+            cx.notify();
+        }
+    }
+
+    fn grid_layout(&self, rem_size: Pixels) -> GridLayout {
+        GridLayout::new(f32::from(self.grid_width), f32::from(rem_size))
+    }
+
+    fn render_card(
+        &self,
+        position: usize,
+        index: usize,
+        item: &FabLibraryItem,
+        thumbnail_height: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let installable = (item.is_asset_pack() || item.is_plugin())
+            && !item.project_versions.is_empty()
+            && !item.asset_namespace.is_empty();
+        let type_color = product_type_color(item.product_type, theme);
+        let details = [
+            item.category_name.clone(),
+            item.engine_range_label().map(|range| format!("UE {range}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let url = item.url.clone();
+        let thumbnail = self.thumbnail_path(item);
+        let hover_border = theme.border_strong;
+        div()
+            .id(("fab-card", position))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .rounded_lg()
+            .overflow_hidden()
+            .bg(theme.surface)
+            .border_1()
+            .border_color(theme.border)
+            .hover(move |style| style.border_color(hover_border))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h(px(thumbnail_height))
+                    .overflow_hidden()
+                    .bg(theme.elevated)
+                    .map(|this| match thumbnail {
+                        Some(path) => {
+                            this.child(img(path).size_full().object_fit(ObjectFit::Cover))
+                        }
+                        None => this.child(icon(Icon::Cube, 2.5, theme.text_disabled)),
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pl_3()
+                    .pr_2()
+                    .py_2p5()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(item.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(badge(item.product_type.label(), type_color))
+                                    .when(!details.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .min_w_0()
+                                                .text_xs()
+                                                .text_color(theme.text_muted)
+                                                .truncate()
+                                                .child(details),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .when(!url.is_empty(), |this| {
+                        this.child(
+                            IconButton::new(("fab-open-listing", position), Icon::ExternalLink)
+                                .tooltip(tr!("Fab에서 보기", "View on Fab"))
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    })
+                    .when(installable, |this| {
+                        this.child(
+                            IconButton::new(("fab-add-to-project", position), Icon::Download)
+                                .tooltip(tr!("프로젝트에 추가", "Add to Project"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.add_to_project(index, cx)
+                                })),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn render_grid_rows(
+        &mut self,
+        rows: Range<usize>,
+        layout: GridLayout,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let columns = layout.columns;
+        self.request_thumbnails(rows.start * columns..rows.end * columns, cx);
+        rows.map(|row| {
+            let first = row * columns;
+            let mut cards: Vec<AnyElement> = (first..first + columns)
+                .filter_map(|position| {
+                    let index = *self.visible.get(position)?;
+                    let item = self.items.get(index)?;
+                    Some(self.render_card(
+                        position,
+                        index,
+                        item,
+                        layout.thumbnail_height,
+                        theme,
+                        cx,
+                    ))
+                })
+                .collect();
+            while cards.len() < columns {
+                cards.push(div().flex_1().min_w_0().into_any_element());
+            }
+            div()
+                .flex()
+                .w_full()
+                .gap(rems(CARD_GAP_REMS))
+                .pr(rems(SCROLLBAR_GUTTER_REMS))
+                .pb(rems(CARD_GAP_REMS))
+                .children(cards)
+                .into_any_element()
+        })
+        .collect()
+    }
+
+    fn render_library(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.items.is_empty() {
             return if self.is_busy() {
                 div()
@@ -777,6 +984,13 @@ impl FabView {
                 None,
             );
         }
+        match self.layout {
+            LibraryLayout::Grid => self.render_grid(theme, window, cx),
+            LibraryLayout::List => self.render_list(theme, cx),
+        }
+    }
+
+    fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let row_count = self.visible.len();
         let scroll = self.scroll_handle.0.borrow().base_handle.clone();
         div()
@@ -798,7 +1012,53 @@ impl FabView {
                     row_count,
                     cx.processor(move |this, range: Range<usize>, _window, cx| {
                         let theme = Theme::of(cx);
-                        this.render_rows(range, &theme, cx)
+                        this.render_list_rows(range, &theme, cx)
+                    }),
+                )
+                .track_scroll(self.scroll_handle.clone())
+                .flex_1(),
+            )
+            .child(vertical_scrollbar("fab-library-scrollbar", &scroll, theme))
+            .into_any_element()
+    }
+
+    fn render_grid(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let columns = self.grid_layout(window.rem_size()).columns;
+        let row_count = self.visible.len().div_ceil(columns);
+        let scroll = self.scroll_handle.0.borrow().base_handle.clone();
+        let view = cx.entity().downgrade();
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .ml_5()
+            .mr_2()
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        view.update(cx, |view, cx| view.set_grid_width(bounds.size.width, cx))
+                            .log_err();
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                uniform_list(
+                    "fab-library-grid",
+                    row_count,
+                    cx.processor(move |this, range: Range<usize>, window, cx| {
+                        let theme = Theme::of(cx);
+                        let layout = this.grid_layout(window.rem_size());
+                        this.render_grid_rows(range, layout, &theme, cx)
                     }),
                 )
                 .track_scroll(self.scroll_handle.clone())
@@ -828,7 +1088,7 @@ impl FabView {
 }
 
 impl Render for FabView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::of(cx);
         let header = self.render_header(&theme, cx);
         let body: AnyElement = match (&self.session, self.activity) {
@@ -855,7 +1115,7 @@ impl Render for FabView {
                 .when_some(self.error.clone(), |this, error| {
                     this.child(div().px_5().pb_3().child(error_note(&theme, error)))
                 })
-                .child(self.render_library(&theme, cx))
+                .child(self.render_library(&theme, window, cx))
                 .into_any_element(),
         };
         div()
@@ -865,6 +1125,27 @@ impl Render for FabView {
             .text_color(theme.text)
             .child(header)
             .child(body)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GridLayout {
+    columns: usize,
+    thumbnail_height: f32,
+}
+
+impl GridLayout {
+    fn new(width: f32, rem_size: f32) -> Self {
+        let gap = CARD_GAP_REMS * rem_size;
+        let usable = (width - SCROLLBAR_GUTTER_REMS * rem_size).max(0.0);
+        let min_card = CARD_MIN_WIDTH_REMS * rem_size;
+        let fitting = ((usable + gap) / (min_card + gap)).floor();
+        let columns = if fitting >= 1.0 { fitting as usize } else { 1 };
+        let card_width = (usable - gap * (columns - 1) as f32) / columns as f32;
+        Self {
+            columns,
+            thumbnail_height: (card_width / THUMBNAIL_ASPECT_RATIO).max(0.0),
+        }
     }
 }
 
