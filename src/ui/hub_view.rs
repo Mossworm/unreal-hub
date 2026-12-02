@@ -177,20 +177,12 @@ impl HubView {
         for toast in startup_toasts {
             view.push_toast(toast, cx);
         }
-        match view.effective_tab(cx) {
+        match view.tab {
             Tab::Installs => state.update(cx, |state, cx| state.ensure_engine_sizes(cx)),
             Tab::Fab => view.fab.update(cx, |fab, cx| fab.ensure_started(cx)),
             Tab::Projects => {}
         }
         view
-    }
-
-    fn effective_tab(&self, cx: &Context<Self>) -> Tab {
-        if self.tab == Tab::Fab && !self.state.read(cx).settings.fab_library_enabled {
-            Tab::Projects
-        } else {
-            self.tab
-        }
     }
 
     fn apply_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -691,8 +683,7 @@ impl HubView {
     }
 
     fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let current_tab = self.effective_tab(cx);
-        let fab_enabled = self.state.read(cx).settings.fab_library_enabled;
+        let current_tab = self.tab;
         let item = |id: &'static str, label: &'static str, item_icon: Icon, tab: Tab| {
             let selected = current_tab == tab;
             div()
@@ -748,9 +739,7 @@ impl HubView {
                 Icon::Installs,
                 Tab::Installs,
             ))
-            .when(fab_enabled, |this| {
-                this.child(item("tab-fab", "Fab", Icon::Cube, Tab::Fab))
-            })
+            .child(item("tab-fab", "Fab", Icon::Cube, Tab::Fab))
     }
 
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -803,7 +792,7 @@ impl Render for HubView {
         let theme = Theme::of(cx);
         let scale = self.state.read(cx).settings.ui_scale_factor();
         window.set_rem_size(px(16.0 * scale));
-        let content: AnyView = match self.effective_tab(cx) {
+        let content: AnyView = match self.tab {
             Tab::Projects => self.projects.clone().into(),
             Tab::Installs => self.installs.clone().into(),
             Tab::Fab => self.fab.clone().into(),
