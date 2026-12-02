@@ -140,7 +140,9 @@ Registry Builds key   (source builds)  ─────┴──▶ engine list �
 Everything runs on your machine. The hub's own settings, project list and logs are in
 `%APPDATA%\UnrealHub`. The only network requests are the update check against GitHub
 Releases, and the Microsoft downloads for Visual Studio Build Tools or .NET when you ask
-the hub to install them. There is no telemetry.
+the hub to install them. If you sign in to the experimental Fab library, the hub also talks
+to Epic Games and Fab servers, and keeps your sign-in session in `%APPDATA%\UnrealHub`,
+encrypted with Windows DPAPI for your user account. There is no telemetry.
 
 ## Build from source
 
@@ -183,9 +185,28 @@ in-app updater sees it. The full steps are in [docs/RELEASE.md](docs/RELEASE.md)
 
 </details>
 
+## Experimental: Fab library
+
+The Fab tab lists the Fab assets and plugins you own and can add asset packs to a project's
+`Content` folder and plugins to a project's `Plugins` folder, without the Epic Games
+Launcher. It is experimental, and you use it at your own risk:
+
+- **Unofficial.** It uses Epic Games and Fab web endpoints that are not documented or
+  supported for third-party apps. They can change at any time, and the tab can stop working
+  without notice.
+- **Your account.** You sign in with your own Epic Games account. Using a third-party client
+  may not be allowed by Epic's terms, and it is up to you to decide whether to use it.
+- **Content licenses.** Downloaded content stays under the Fab license it was bought under.
+  Following that license is your responsibility.
+- **Project files.** Installing writes into your project. Replacing an existing plugin moves
+  its folder to the Recycle Bin. Back up or commit your project first.
+
+Engine folders and Epic Games Launcher files are never written. If you do not sign in, the
+hub never contacts Fab.
+
 ## Status
 
-Version 1.0.0, in daily use by the author. Expect rough edges:
+Version 1.1.0, in daily use by the author. Expect rough edges:
 
 - Windows only for now.
 - The installer is unsigned; see the note under Install.
@@ -197,8 +218,8 @@ Bug reports and ideas are welcome in [issues](https://github.com/Mossworm/unreal
 ## Not affiliated
 
 Unreal Hub is an independent open-source project. It is not affiliated with, endorsed by,
-or sponsored by Epic Games. Unreal and Unreal Engine are trademarks or registered
-trademarks of Epic Games, Inc.
+or sponsored by Epic Games or Fab. Unreal, Unreal Engine and Fab are trademarks or
+registered trademarks of Epic Games, Inc.
 
 ## License
 

@@ -136,7 +136,9 @@ Registry Builds key   (source builds)  ─────┴──▶ engine list �
 
 모든 작업은 내 컴퓨터에서 이루어집니다. 허브의 설정, 프로젝트 목록, 로그는
 `%APPDATA%\UnrealHub`에 있습니다. 네트워크 요청은 GitHub Releases 업데이트 확인과, 허브에서
-설치를 요청했을 때의 Visual Studio Build Tools·.NET 다운로드(Microsoft)뿐입니다. 텔레메트리는
+설치를 요청했을 때의 Visual Studio Build Tools·.NET 다운로드(Microsoft)뿐입니다. 실험적 기능인 Fab
+라이브러리에 로그인하면 Epic Games와 Fab 서버에도 접속하며, 로그인 세션을 Windows DPAPI로
+현재 사용자 계정에 맞춰 암호화해 `%APPDATA%\UnrealHub`에 보관합니다. 텔레메트리는
 없습니다.
 
 ## 소스에서 빌드
@@ -180,9 +182,27 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 </details>
 
+## 실험적 기능: Fab 라이브러리
+
+Fab 탭은 내가 가진 Fab 에셋과 플러그인을 보여 주고, Epic Games Launcher 없이 에셋 팩은 프로젝트의
+`Content` 폴더에, 플러그인은 프로젝트의 `Plugins` 폴더에 추가합니다. 실험적 기능이며, 사용에 따른
+책임은 사용자에게 있습니다.
+
+- **비공식 기능.** 서드파티 앱용으로 공개되거나 지원되지 않는 Epic Games·Fab 웹 엔드포인트를
+  사용합니다. 언제든 바뀔 수 있고, 예고 없이 동작하지 않을 수 있습니다.
+- **본인 계정.** 본인의 Epic Games 계정으로 로그인합니다. 서드파티 클라이언트 사용이 Epic 약관상
+  허용되지 않을 수 있으며, 사용 여부는 사용자가 판단합니다.
+- **콘텐츠 라이선스.** 내려받은 콘텐츠는 구매 당시의 Fab 라이선스를 따릅니다. 라이선스를 지키는
+  것은 사용자의 책임입니다.
+- **프로젝트 파일.** 설치하면 프로젝트에 파일을 씁니다. 기존 플러그인을 교체하면 그 폴더는
+  휴지통으로 옮겨집니다. 먼저 프로젝트를 백업하거나 커밋해 두세요.
+
+엔진 폴더와 Epic Games Launcher 파일에는 절대 쓰지 않습니다. 로그인하지 않으면 Fab에 접속하지
+않습니다.
+
 ## 상태
 
-버전 1.0.0이며, 제작자가 매일 쓰고 있습니다. 아직 다듬어지지 않은 부분이 있습니다.
+버전 1.1.0이며, 제작자가 매일 쓰고 있습니다. 아직 다듬어지지 않은 부분이 있습니다.
 
 - 지금은 Windows만 지원합니다.
 - 설치 파일은 서명되어 있지 않습니다. 설치 항목의 안내를 참고하세요.
@@ -192,8 +212,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 ## 무관 고지
 
-Unreal Hub는 독립 오픈 소스 프로젝트이며, Epic Games와 제휴하거나 Epic Games의 보증·후원을
-받지 않습니다. Unreal과 Unreal Engine은 Epic Games, Inc.의 상표 또는 등록 상표입니다.
+Unreal Hub는 독립 오픈 소스 프로젝트이며, Epic Games나 Fab과 제휴하거나 보증·후원을 받지
+않습니다. Unreal, Unreal Engine, Fab은 Epic Games, Inc.의 상표 또는 등록 상표입니다.
 
 ## 라이선스
 
