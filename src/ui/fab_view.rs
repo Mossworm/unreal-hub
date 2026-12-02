@@ -9,8 +9,9 @@ use crate::ui::theme::Theme;
 use crate::util::ResultExt;
 use anyhow::Result;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, Render, ScrollStrategy,
-    Subscription, Task, UniformListScrollHandle, Window, div, hsla, prelude::*, rems, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Render,
+    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, hsla, prelude::*,
+    rems, uniform_list,
 };
 use std::ops::Range;
 
@@ -26,6 +27,13 @@ enum Activity {
 enum Outcome {
     SignedIn(SignedInLibrary),
     SignedOut,
+}
+
+pub enum FabEvent {
+    AddToProject {
+        item: FabLibraryItem,
+        session: FabSession,
+    },
 }
 
 pub struct FabView {
@@ -45,6 +53,8 @@ pub struct FabView {
     task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<FabEvent> for FabView {}
 
 impl FabView {
     pub fn new(state: Entity<HubState>, cx: &mut Context<Self>) -> Self {
@@ -531,7 +541,27 @@ impl FabView {
             .into_any_element()
     }
 
-    fn render_row(&self, position: usize, item: &FabLibraryItem, theme: &Theme) -> AnyElement {
+    fn add_to_project(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (Some(item), Some(session)) = (self.items.get(index), self.session.as_ref()) else {
+            return;
+        };
+        cx.emit(FabEvent::AddToProject {
+            item: item.clone(),
+            session: session.clone(),
+        });
+    }
+
+    fn render_row(
+        &self,
+        position: usize,
+        index: usize,
+        item: &FabLibraryItem,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let installable = item.is_asset_pack()
+            && !item.project_versions.is_empty()
+            && !item.asset_namespace.is_empty();
         let type_color = product_type_color(item.product_type, theme);
         let details = [
             item.category_name.clone(),
@@ -609,15 +639,29 @@ impl FabView {
                     .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
             })
+            .when(installable, |this| {
+                this.child(
+                    Button::new(
+                        ("fab-add-to-project", position),
+                        tr!("프로젝트에 추가", "Add to Project"),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.add_to_project(index, cx))),
+                )
+            })
             .into_any_element()
     }
 
-    fn render_rows(&self, range: Range<usize>, theme: &Theme) -> Vec<AnyElement> {
+    fn render_rows(
+        &self,
+        range: Range<usize>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         range
             .filter_map(|position| {
                 let index = *self.visible.get(position)?;
                 let item = self.items.get(index)?;
-                Some(self.render_row(position, item, theme))
+                Some(self.render_row(position, index, item, theme, cx))
             })
             .collect()
     }
@@ -677,7 +721,7 @@ impl FabView {
                     row_count,
                     cx.processor(move |this, range: Range<usize>, _window, cx| {
                         let theme = Theme::of(cx);
-                        this.render_rows(range, &theme)
+                        this.render_rows(range, &theme, cx)
                     }),
                 )
                 .track_scroll(self.scroll_handle.clone())

@@ -9,7 +9,7 @@ const LAUNCHER_CLIENT_ID: &str = "34a02cf8f4414e29b15921876da36f9a";
 const LAUNCHER_BASIC_CREDENTIALS: &str =
     "MzRhMDJjZjhmNDQxNGUyOWIxNTkyMTg3NmRhMzZmOWE6ZGFhZmJjY2M3Mzc3NDUwMzlkZmZlNTNkOTRmYzc2Y2Y=";
 const ACCOUNT_SERVICE: &str = "https://account-public-service-prod03.ol.epicgames.com";
-const FAB_HOST: &str = "https://www.fab.com";
+pub(crate) const FAB_HOST: &str = "https://www.fab.com";
 const SESSION_FILE: &str = "fab_session.bin";
 const LISTING_TYPES_FILE: &str = "fab_listing_types.json";
 const MAX_LISTING_LOOKUPS: usize = 60;
@@ -128,12 +128,41 @@ impl ProductType {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FabProjectVersion {
+    pub artifact_id: String,
+    pub engine_versions: Vec<String>,
+}
+
+impl FabProjectVersion {
+    pub fn engine_range_label(&self) -> Option<String> {
+        engine_range_label(&self.engine_versions)
+    }
+
+    pub fn supports(&self, major: u32, minor: u32) -> bool {
+        self.engine_versions
+            .iter()
+            .any(|version| version_key(version).get(..2) == Some(&[major, minor][..]))
+    }
+}
+
+fn engine_range_label(versions: &[String]) -> Option<String> {
+    match versions {
+        [] => None,
+        [single] => Some(single.clone()),
+        [first, .., last] if versions.len() > 3 => Some(format!("{first} – {last}")),
+        versions => Some(versions.join(", ")),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FabLibraryItem {
     pub asset_id: String,
+    pub asset_namespace: String,
     pub title: String,
     pub distribution_method: String,
     pub url: String,
     pub engine_versions: Vec<String>,
+    pub project_versions: Vec<FabProjectVersion>,
     pub listing_id: Option<String>,
     pub category_ids: Vec<String>,
     pub category_name: Option<String>,
@@ -147,15 +176,12 @@ impl FabLibraryItem {
             .contains("PLUGIN")
     }
 
+    pub fn is_asset_pack(&self) -> bool {
+        self.distribution_method.eq_ignore_ascii_case("ASSET_PACK")
+    }
+
     pub fn engine_range_label(&self) -> Option<String> {
-        match self.engine_versions.as_slice() {
-            [] => None,
-            [single] => Some(single.clone()),
-            [first, .., last] if self.engine_versions.len() > 3 => {
-                Some(format!("{first} – {last}"))
-            }
-            versions => Some(versions.join(", ")),
-        }
+        engine_range_label(&self.engine_versions)
     }
 }
 
@@ -267,7 +293,7 @@ fn describe_epic_error(body: &str) -> Option<EpicError> {
     })
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent(USER_AGENT)
@@ -276,7 +302,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> {
+pub(crate) fn read_body(response: &mut ureq::http::Response<ureq::Body>) -> Result<String> {
     response
         .body_mut()
         .with_config()
@@ -391,6 +417,8 @@ struct LibraryCursors {
 struct LibraryEntry {
     asset_id: String,
     #[serde(default)]
+    asset_namespace: Option<String>,
+    #[serde(default)]
     title: Option<String>,
     #[serde(default)]
     distribution_method: Option<String>,
@@ -407,6 +435,8 @@ struct LibraryEntry {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ProjectVersion {
+    #[serde(default)]
+    artifact_id: Option<String>,
     #[serde(default)]
     engine_versions: Option<Vec<String>>,
 }
@@ -458,13 +488,31 @@ fn parse_library_page(body: &str) -> Result<(Vec<FabLibraryItem>, Option<String>
         .results
         .into_iter()
         .map(|entry| {
+            let raw_versions = entry.project_versions.unwrap_or_default();
             let engine_versions = normalize_engine_versions(
-                entry
-                    .project_versions
-                    .unwrap_or_default()
-                    .into_iter()
-                    .flat_map(|version| version.engine_versions.unwrap_or_default()),
+                raw_versions
+                    .iter()
+                    .flat_map(|version| version.engine_versions.clone().unwrap_or_default()),
             );
+            let mut project_versions: Vec<FabProjectVersion> = raw_versions
+                .into_iter()
+                .filter_map(|version| {
+                    let artifact_id = version.artifact_id?.trim().to_string();
+                    (!artifact_id.is_empty()).then(|| FabProjectVersion {
+                        artifact_id,
+                        engine_versions: normalize_engine_versions(
+                            version.engine_versions.unwrap_or_default(),
+                        ),
+                    })
+                })
+                .collect();
+            project_versions.sort_by_key(|version| {
+                version
+                    .engine_versions
+                    .last()
+                    .map(|latest| version_key(latest))
+                    .unwrap_or_default()
+            });
             let categories = entry.categories.unwrap_or_default();
             FabLibraryItem {
                 title: entry
@@ -472,6 +520,8 @@ fn parse_library_page(body: &str) -> Result<(Vec<FabLibraryItem>, Option<String>
                     .filter(|title| !title.trim().is_empty())
                     .unwrap_or_else(|| entry.asset_id.clone()),
                 asset_id: entry.asset_id,
+                asset_namespace: entry.asset_namespace.unwrap_or_default(),
+                project_versions,
                 distribution_method: entry.distribution_method.unwrap_or_default(),
                 url: entry.url.unwrap_or_default(),
                 engine_versions,
@@ -759,14 +809,29 @@ fn forget_expired_session<T>(data_dir: &Path, result: Result<T>) -> Result<T> {
     result
 }
 
-fn refresh_and_fetch(data_dir: &Path, session: FabSession) -> Result<SignedInLibrary> {
-    let session = match ensure_fresh(&session)? {
-        Some(refreshed) => {
-            save_session(data_dir, &refreshed)?;
-            refreshed
+pub fn fresh_session(data_dir: &Path, fallback: FabSession) -> Result<FabSession> {
+    let session = match load_session(data_dir) {
+        Ok(Some(stored)) if stored.account_id == fallback.account_id => stored,
+        Ok(_) => fallback,
+        Err(error) => {
+            log::warn!("Cannot read the stored Fab session: {error:#}");
+            fallback
         }
-        None => session,
     };
+    let result = match ensure_fresh(&session) {
+        Ok(Some(refreshed)) => save_session(data_dir, &refreshed).map(|()| refreshed),
+        Ok(None) => Ok(session),
+        Err(error) => Err(error),
+    };
+    forget_expired_session(data_dir, result)
+}
+
+pub(crate) fn bearer(session: &FabSession) -> String {
+    format!("Bearer {}", session.access_token)
+}
+
+fn refresh_and_fetch(data_dir: &Path, session: FabSession) -> Result<SignedInLibrary> {
+    let session = fresh_session(data_dir, session)?;
     let mut items = fetch_library(&session)?;
     classify_with_network(data_dir, &mut items);
     Ok(SignedInLibrary { session, items })
@@ -944,9 +1009,24 @@ mod tests {
         );
         assert_eq!(pack.category_ids, ["cat-trees"]);
         assert_eq!(pack.category_name.as_deref(), Some("Trees"));
+        assert!(pack.is_asset_pack());
+        assert_eq!(pack.asset_namespace, "89efe5924d3d467c839449ab6ab52e7f");
+        let artifacts: Vec<&str> = pack
+            .project_versions
+            .iter()
+            .map(|version| version.artifact_id.as_str())
+            .collect();
+        assert_eq!(artifacts, ["StylizedForestF4", "StylizedForestF5"]);
+        let latest = pack.project_versions.last().unwrap();
+        assert_eq!(latest.engine_versions, ["5.0", "5.1", "5.3", "5.4"]);
+        assert!(latest.supports(5, 3));
+        assert!(!latest.supports(5, 2));
+        assert!(!latest.supports(4, 27));
+        assert!(pack.project_versions[0].supports(4, 27));
 
         let plugin = items.get(1).unwrap();
         assert!(plugin.is_plugin());
+        assert!(!plugin.is_asset_pack());
         assert_eq!(plugin.engine_range_label().as_deref(), Some("5.5, 5.6"));
         assert_eq!(plugin.listing_id, None);
         assert_eq!(plugin.category_name, None);
@@ -968,10 +1048,12 @@ mod tests {
     fn item_in(category: &str, method: &str, listing_id: Option<&str>) -> FabLibraryItem {
         FabLibraryItem {
             asset_id: category.into(),
+            asset_namespace: String::new(),
             title: category.into(),
             distribution_method: method.into(),
             url: String::new(),
             engine_versions: Vec::new(),
+            project_versions: Vec::new(),
             listing_id: listing_id.map(str::to_string),
             category_ids: vec![category.into()],
             category_name: None,

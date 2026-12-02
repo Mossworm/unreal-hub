@@ -8,7 +8,8 @@ use crate::ui::components::{Button, Icon, IconButton, icon};
 use crate::ui::dialogs::{
     CacheCleanupDialog, ChangeEngineDialog, ChangeEngineMode, DialogEvent, RemoveEngineDialog,
 };
-use crate::ui::fab_view::FabView;
+use crate::ui::fab_install_dialog::FabInstallDialog;
+use crate::ui::fab_view::{FabEvent, FabView};
 use crate::ui::installs_view::{InstallsEvent, InstallsView};
 use crate::ui::new_project_dialog::NewProjectDialog;
 use crate::ui::projects_view::{ProjectsEvent, ProjectsView};
@@ -35,6 +36,7 @@ enum Modal {
     RemoveEngine(Entity<RemoveEngineDialog>),
     NewProject(Entity<NewProjectDialog>),
     Build(Entity<BuildDialog>),
+    FabInstall(Entity<FabInstallDialog>),
 }
 
 impl Modal {
@@ -46,6 +48,7 @@ impl Modal {
             Modal::RemoveEngine(view) => view.clone().into(),
             Modal::NewProject(view) => view.clone().into(),
             Modal::Build(view) => view.clone().into(),
+            Modal::FabInstall(view) => view.clone().into(),
         }
     }
 
@@ -57,12 +60,14 @@ impl Modal {
             Modal::RemoveEngine(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
             Modal::NewProject(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
             Modal::Build(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
+            Modal::FabInstall(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
         }
     }
 
     fn request_close(&self, cx: &mut Context<HubView>) -> bool {
         match self {
             Modal::NewProject(view) => view.update(cx, |dialog, cx| dialog.request_close(cx)),
+            Modal::FabInstall(view) => view.update(cx, |dialog, cx| dialog.request_close(cx)),
             _ => true,
         }
     }
@@ -109,6 +114,7 @@ impl HubView {
             cx.subscribe_in(&state, window, Self::handle_hub_event),
             cx.subscribe_in(&projects, window, Self::handle_projects_event),
             cx.subscribe_in(&installs, window, Self::handle_installs_event),
+            cx.subscribe_in(&fab, window, Self::handle_fab_event),
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.apply_theme(window, cx);
                 this.apply_language(window, cx);
@@ -469,6 +475,24 @@ impl HubView {
         }
     }
 
+    fn handle_fab_event(
+        &mut self,
+        _fab: &Entity<FabView>,
+        event: &FabEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FabEvent::AddToProject { item, session } => {
+                let state = self.state.clone();
+                let item = item.clone();
+                let session = session.clone();
+                let dialog = cx.new(|cx| FabInstallDialog::new(state, item, session, cx));
+                self.show_modal(Modal::FabInstall(dialog.clone()), &dialog, window, cx);
+            }
+        }
+    }
+
     fn open_change_engine(
         &mut self,
         key: String,
@@ -762,7 +786,7 @@ impl HubView {
                     .text_sm()
                     .text_color(theme.text)
                     .child(div().w(rems(0.25)).h(rems(1.0)).rounded_full().bg(color))
-                    .child(div().flex_1().child(active.toast.message.clone()))
+                    .child(div().flex_1().min_w_0().child(active.toast.message.clone()))
                     .child(
                         IconButton::new(("toast-close", id), Icon::Close)
                             .size(0.75)
