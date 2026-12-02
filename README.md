@@ -206,7 +206,7 @@ hub never contacts Fab.
 
 ## Status
 
-Version 1.1.0, in daily use by the author. Expect rough edges:
+Version 1.1.1, in daily use by the author. Expect rough edges:
 
 - Windows only for now.
 - The installer is unsigned; see the note under Install.
