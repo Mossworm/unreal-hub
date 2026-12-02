@@ -9,11 +9,21 @@ use crate::ui::theme::Theme;
 use crate::util::ResultExt;
 use anyhow::Result;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, Render,
-    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, hsla, prelude::*,
-    rems, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, FontWeight, Hsla, IntoElement, ObjectFit, Render,
+    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, hsla, img,
+    prelude::*, rems, uniform_list,
 };
+use std::collections::HashMap;
 use std::ops::Range;
+use std::path::PathBuf;
+
+const MAX_THUMBNAIL_DOWNLOADS: usize = 6;
+
+enum Thumbnail {
+    Loading { _task: Task<()> },
+    Ready(PathBuf),
+    Failed,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Activity {
@@ -51,6 +61,7 @@ pub struct FabView {
     search: Entity<TextInput>,
     scroll_handle: UniformListScrollHandle,
     task: Option<Task<()>>,
+    thumbnails: HashMap<String, Thumbnail>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -109,6 +120,7 @@ impl FabView {
             search,
             scroll_handle: UniformListScrollHandle::new(),
             task: None,
+            thumbnails: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -551,6 +563,62 @@ impl FabView {
         });
     }
 
+    fn request_thumbnails(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = range
+            .filter_map(|position| self.visible.get(position))
+            .filter_map(|index| self.items.get(*index)?.thumbnail_url.clone())
+            .collect();
+        for url in wanted {
+            let loading = self
+                .thumbnails
+                .values()
+                .filter(|thumbnail| matches!(thumbnail, Thumbnail::Loading { .. }))
+                .count();
+            if loading >= MAX_THUMBNAIL_DOWNLOADS {
+                return;
+            }
+            if self.thumbnails.contains_key(&url) {
+                continue;
+            }
+            let task = {
+                let data_dir = self.state.read(cx).data_dir().to_path_buf();
+                let background_url = url.clone();
+                let download = cx.background_spawn(async move {
+                    fab::cached_thumbnail(&data_dir, &background_url)
+                });
+                let finished_url = url.clone();
+                cx.spawn(async move |this, cx| {
+                    let result = download.await;
+                    this.update(cx, |view, cx| {
+                        view.finish_thumbnail(finished_url, result, cx)
+                    })
+                    .log_err();
+                })
+            };
+            self.thumbnails
+                .insert(url, Thumbnail::Loading { _task: task });
+        }
+    }
+
+    fn finish_thumbnail(&mut self, url: String, result: Result<PathBuf>, cx: &mut Context<Self>) {
+        let thumbnail = match result {
+            Ok(path) => Thumbnail::Ready(path),
+            Err(error) => {
+                log::warn!("Fab thumbnail failed: {error:#}");
+                Thumbnail::Failed
+            }
+        };
+        self.thumbnails.insert(url, thumbnail);
+        cx.notify();
+    }
+
+    fn thumbnail_path(&self, item: &FabLibraryItem) -> Option<PathBuf> {
+        match self.thumbnails.get(item.thumbnail_url.as_ref()?)? {
+            Thumbnail::Ready(path) => Some(path.clone()),
+            Thumbnail::Loading { .. } | Thumbnail::Failed => None,
+        }
+    }
+
     fn render_row(
         &self,
         position: usize,
@@ -572,6 +640,7 @@ impl FabView {
         .collect::<Vec<_>>()
         .join(" · ");
         let url = item.url.clone();
+        let thumbnail = self.thumbnail_path(item);
         div()
             .id(("fab-row", position))
             .flex()
@@ -589,12 +658,19 @@ impl FabView {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(rems(2.5))
+                    .w(rems(4.5))
+                    .h(rems(2.5))
                     .rounded_md()
+                    .overflow_hidden()
                     .bg(theme.elevated)
                     .border_1()
                     .border_color(theme.border)
-                    .child(icon(Icon::Cube, 1.3, theme.text_muted)),
+                    .map(|this| match thumbnail {
+                        Some(path) => {
+                            this.child(img(path).size_full().object_fit(ObjectFit::Cover))
+                        }
+                        None => this.child(icon(Icon::Cube, 1.3, theme.text_muted)),
+                    }),
             )
             .child(
                 div()
@@ -652,11 +728,12 @@ impl FabView {
     }
 
     fn render_rows(
-        &self,
+        &mut self,
         range: Range<usize>,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
+        self.request_thumbnails(range.clone(), cx);
         range
             .filter_map(|position| {
                 let index = *self.visible.get(position)?;

@@ -20,7 +20,20 @@
       "description": "Fixture asset pack",
       "distributionMethod": "ASSET_PACK",
       "listingType": "3D",
-      "images": [],
+      "images": [
+        {
+          "type": "Featured",
+          "url": "http://media.fab.com/image_previews/gallery_images/insecure.jpg",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "type": "Featured",
+          "url": "https://media.fab.com/image_previews/gallery_images/forest/featured.jpg",
+          "width": "1280",
+          "height": "720"
+        }
+      ],
       "legacyItemId": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
       "projectVersions": [
         {

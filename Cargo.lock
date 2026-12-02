@@ -6633,6 +6633,7 @@ dependencies = [
  "flate2",
  "futures",
  "gpui",
+ "image",
  "jwalk",
  "log",
  "notify",
