@@ -207,6 +207,8 @@ impl SettingsDialog {
                 div()
                     .flex()
                     .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .gap_0p5()
                     .child(div().text_sm().child(label.into()))
                     .when_some(description, |this, description| {
@@ -648,6 +650,22 @@ impl SettingsDialog {
                         ),
                     ),
             )
+            .child(div().mt_4().child(section_label(theme, "Fab")))
+            .child(Self::setting_row(
+                theme,
+                tr!("Fab 라이브러리 (실험적)", "Fab library (experimental)"),
+                Some(tr!(
+                    "런처 없이 보유한 Fab 에셋을 봅니다. Epic이 지원하지 않는 비공개 API를 씁니다.",
+                    "Browse your Fab assets without the launcher, using a private API Epic does not support."
+                )),
+                Toggle::new("fab-library-enabled", settings.fab_library_enabled).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.update_settings(cx, |settings| {
+                            settings.fab_library_enabled = !settings.fab_library_enabled
+                        })
+                    }),
+                ),
+            ))
             .into_any_element()
     }
 

@@ -32,6 +32,7 @@ pub enum Tab {
     #[default]
     Projects,
     Installs,
+    Fab,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +63,7 @@ pub struct Settings {
     pub theme: ThemePreference,
     pub ui_scale: u32,
     pub epic_launcher_path: Option<PathBuf>,
+    pub fab_library_enabled: bool,
     pub last_tab: Tab,
     pub window: Option<WindowPlacement>,
     pub project_sort: ProjectSort,
@@ -86,6 +88,7 @@ impl Default for Settings {
             theme: ThemePreference::System,
             ui_scale: 100,
             epic_launcher_path: None,
+            fab_library_enabled: false,
             last_tab: Tab::Projects,
             window: None,
             project_sort: ProjectSort::default(),

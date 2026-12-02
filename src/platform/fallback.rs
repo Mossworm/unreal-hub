@@ -197,3 +197,11 @@ pub fn acquire_single_instance() -> Result<Option<SingleInstance>, AlreadyRunnin
 pub fn activate_existing_instance(_title: &str) -> bool {
     false
 }
+
+pub fn protect_user_data(data: &[u8]) -> Result<Vec<u8>> {
+    Ok(data.to_vec())
+}
+
+pub fn unprotect_user_data(data: &[u8]) -> Result<Vec<u8>> {
+    Ok(data.to_vec())
+}

@@ -115,6 +115,7 @@ pub struct HubState {
     pub rows: Vec<ProjectRow>,
     pub engines_refreshing: bool,
     pub projects_refreshing: bool,
+    data_dir: PathBuf,
     manual_engines: Vec<ManualEngine>,
     engine_sizes: HashMap<String, EngineSizeState>,
     size_records: Vec<EngineSizeRecord>,
@@ -248,6 +249,7 @@ impl HubState {
             settings_file: JsonFile::new(data_dir.join(SETTINGS_FILE)),
             projects_file: JsonFile::new(data_dir.join(PROJECTS_FILE)),
             engines_file: JsonFile::new(data_dir.join(ENGINES_FILE)),
+            data_dir,
             refresh_task: None,
             queued_refresh: None,
             running_restored: false,
@@ -651,6 +653,10 @@ impl HubState {
         };
         let pending = self.engines_file.prepare(&file);
         self.spawn_write(pending, tr!("엔진 목록", "Engine list"), cx);
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     pub fn update_settings(&mut self, cx: &mut Context<Self>, update: impl FnOnce(&mut Settings)) {

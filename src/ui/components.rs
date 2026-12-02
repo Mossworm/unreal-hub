@@ -1,8 +1,11 @@
 use crate::ui::theme::Theme;
 use gpui::{
-    AnyElement, AnyView, App, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-    SharedString, Stateful, Window, div, prelude::*, rems, svg,
+    AnyElement, AnyView, App, Bounds, ClickEvent, Corners, Div, DragMoveEvent, ElementId,
+    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, Pixels, ScrollHandle, SharedString,
+    Stateful, Window, canvas, div, fill, point, prelude::*, px, rems, size, svg,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -759,4 +762,142 @@ pub fn section_label(theme: &Theme, text: impl Into<SharedString>) -> impl IntoE
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
         .child(text.into())
+}
+
+const SCROLLBAR_WIDTH: f32 = 12.0;
+const SCROLLBAR_MIN_THUMB: f32 = 28.0;
+
+struct ScrollbarDrag {
+    grab_offset: Rc<Cell<Pixels>>,
+}
+
+struct ScrollbarDragPreview;
+
+impl Render for ScrollbarDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+struct ScrollbarGeometry {
+    max_offset: Pixels,
+    thumb_top: Pixels,
+    thumb_height: Pixels,
+    travel: Pixels,
+}
+
+impl ScrollbarGeometry {
+    fn measure(scroll: &ScrollHandle) -> Option<Self> {
+        let viewport_height = scroll.bounds().size.height;
+        let max_offset = scroll.max_offset().height;
+        if max_offset <= px(0.) || viewport_height <= px(0.) {
+            return None;
+        }
+        let content_height = viewport_height + max_offset;
+        let proportional = viewport_height * (viewport_height / content_height);
+        let thumb_height = if proportional < px(SCROLLBAR_MIN_THUMB) {
+            px(SCROLLBAR_MIN_THUMB).min(viewport_height)
+        } else {
+            proportional
+        };
+        let travel = viewport_height - thumb_height;
+        let scrolled = (-scroll.offset().y).clamp(px(0.), max_offset);
+        let thumb_top = if travel > px(0.) {
+            travel * (scrolled / max_offset)
+        } else {
+            px(0.)
+        };
+        Some(Self {
+            max_offset,
+            thumb_top,
+            thumb_height,
+            travel,
+        })
+    }
+
+    fn scroll_to_thumb_top(&self, scroll: &ScrollHandle, thumb_top: Pixels) {
+        let ratio = if self.travel > px(0.) {
+            (thumb_top / self.travel).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let current = scroll.offset();
+        scroll.set_offset(point(current.x, -(self.max_offset * ratio)));
+    }
+}
+
+pub fn vertical_scrollbar(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    theme: &Theme,
+) -> AnyElement {
+    let drag = ScrollbarDrag {
+        grab_offset: Rc::new(Cell::new(px(0.))),
+    };
+    let drag_scroll = scroll.clone();
+    let click_scroll = scroll.clone();
+    let start_scroll = scroll.clone();
+    let paint_scroll = scroll.clone();
+    let thumb_color = theme.border_strong;
+    div()
+        .id(id)
+        .absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .w(px(SCROLLBAR_WIDTH))
+        .on_drag_move(move |event: &DragMoveEvent<ScrollbarDrag>, window, _cx| {
+            let Some(drag) = event.dragged_item().downcast_ref::<ScrollbarDrag>() else {
+                return;
+            };
+            let Some(geometry) = ScrollbarGeometry::measure(&drag_scroll) else {
+                return;
+            };
+            let thumb_top = event.event.position.y - event.bounds.top() - drag.grab_offset.get();
+            geometry.scroll_to_thumb_top(&drag_scroll, thumb_top);
+            window.refresh();
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            move |event: &MouseDownEvent, window, _cx| {
+                let Some(geometry) = ScrollbarGeometry::measure(&click_scroll) else {
+                    return;
+                };
+                let pointer = event.position.y - click_scroll.bounds().top();
+                let thumb_end = geometry.thumb_top + geometry.thumb_height;
+                if pointer >= geometry.thumb_top && pointer <= thumb_end {
+                    return;
+                }
+                geometry.scroll_to_thumb_top(&click_scroll, pointer - geometry.thumb_height / 2.);
+                window.refresh();
+            },
+        )
+        .on_drag(drag, move |drag, cursor_offset, _window, cx| {
+            let grab_offset = match ScrollbarGeometry::measure(&start_scroll) {
+                Some(geometry) => cursor_offset.y - geometry.thumb_top,
+                None => px(0.),
+            };
+            drag.grab_offset.set(grab_offset);
+            cx.new(|_| ScrollbarDragPreview)
+        })
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _cx| {
+                    let Some(geometry) = ScrollbarGeometry::measure(&paint_scroll) else {
+                        return;
+                    };
+                    let thumb_width = bounds.size.width - px(6.);
+                    let thumb = Bounds::new(
+                        point(bounds.left() + px(3.), bounds.top() + geometry.thumb_top),
+                        size(thumb_width, geometry.thumb_height),
+                    );
+                    window.paint_quad(
+                        fill(thumb, thumb_color).corner_radii(Corners::all(thumb_width / 2.)),
+                    );
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
 }

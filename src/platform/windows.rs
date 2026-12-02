@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_CANCELLED, GetLastError, HANDLE, HWND, LPARAM,
+    LocalFree,
+};
+use windows_sys::Win32::Security::Cryptography::{
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
@@ -779,9 +783,80 @@ pub fn activate_existing_instance(title: &str) -> bool {
     }
 }
 
+fn copy_and_free_blob(blob: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
+    let bytes = if blob.pbData.is_null() || blob.cbData == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec()
+    };
+    if !blob.pbData.is_null() {
+        unsafe { LocalFree(blob.pbData.cast()) };
+    }
+    bytes
+}
+
+fn input_blob(data: &[u8]) -> Result<CRYPT_INTEGER_BLOB> {
+    let length = u32::try_from(data.len()).context("Data is too large to protect")?;
+    Ok(CRYPT_INTEGER_BLOB {
+        cbData: length,
+        pbData: data.as_ptr().cast_mut(),
+    })
+}
+
+pub fn protect_user_data(data: &[u8]) -> Result<Vec<u8>> {
+    let input = input_blob(data)?;
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let succeeded = unsafe {
+        CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if succeeded == 0 {
+        let error = unsafe { GetLastError() };
+        bail!("CryptProtectData failed with error {error}");
+    }
+    Ok(copy_and_free_blob(&output))
+}
+
+pub fn unprotect_user_data(data: &[u8]) -> Result<Vec<u8>> {
+    let input = input_blob(data)?;
+    let mut output = CRYPT_INTEGER_BLOB::default();
+    let succeeded = unsafe {
+        CryptUnprotectData(
+            &input,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    if succeeded == 0 {
+        let error = unsafe { GetLastError() };
+        bail!("CryptUnprotectData failed with error {error}");
+    }
+    Ok(copy_and_free_blob(&output))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_data_round_trips() {
+        let secret = b"fab session payload";
+        let protected = protect_user_data(secret).unwrap();
+        assert_ne!(protected.as_slice(), secret.as_slice());
+        assert_eq!(unprotect_user_data(&protected).unwrap(), secret);
+        assert!(unprotect_user_data(b"not protected").is_err());
+    }
 
     #[test]
     fn reads_product_version_from_executable() {

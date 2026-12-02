@@ -1,0 +1,113 @@
+{
+  "cursors": {
+    "next": "cD0yMDI1LTAxLTAx"
+  },
+  "results": [
+    {
+      "assetId": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "assetNamespace": "89efe5924d3d467c839449ab6ab52e7f",
+      "categories": [
+        {
+          "id": "cat-trees",
+          "name": "Trees"
+        }
+      ],
+      "customAttributes": [
+        {
+          "ListingIdentifier": "00000000-0000-0000-0000-000000000001"
+        }
+      ],
+      "description": "Fixture asset pack",
+      "distributionMethod": "ASSET_PACK",
+      "images": [],
+      "legacyItemId": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+      "projectVersions": [
+        {
+          "artifactId": "StylizedForestF4",
+          "buildVersions": [
+            {
+              "buildVersion": "4.27-Windows",
+              "platform": "Windows"
+            }
+          ],
+          "engineVersions": [
+            "UE_4.27"
+          ],
+          "targetPlatforms": [
+            "Windows"
+          ]
+        },
+        {
+          "artifactId": "StylizedForestF5",
+          "buildVersions": [
+            {
+              "buildVersion": "5.4-Windows",
+              "platform": "Windows"
+            }
+          ],
+          "engineVersions": [
+            "UE_5.4",
+            "UE_5.0",
+            "UE_5.3",
+            "UE_5.1",
+            "UE_5.4"
+          ],
+          "targetPlatforms": [
+            "Windows"
+          ]
+        }
+      ],
+      "source": "fab",
+      "title": "Stylized Forest Pack",
+      "url": "https://www.fab.com/listings/00000000-0000-0000-0000-000000000001"
+    },
+    {
+      "assetId": "b1b2c3d4e5f60718293a4b5c6d7e8f91",
+      "assetNamespace": "89efe5924d3d467c839449ab6ab52e7f",
+      "categories": null,
+      "customAttributes": [
+        {
+          "key": "value"
+        }
+      ],
+      "description": "Fixture code plugin",
+      "distributionMethod": "CODE_PLUGIN",
+      "images": null,
+      "legacyItemId": null,
+      "projectVersions": [
+        {
+          "artifactId": "FixturePlugin56",
+          "buildVersions": null,
+          "engineVersions": [
+            "UE_5.6"
+          ],
+          "targetPlatforms": null
+        },
+        {
+          "artifactId": "FixturePlugin55",
+          "buildVersions": [],
+          "engineVersions": [
+            "UE_5.5"
+          ],
+          "targetPlatforms": [
+            "Windows",
+            "Linux"
+          ]
+        }
+      ],
+      "source": "marketplace",
+      "title": "Fixture Plugin",
+      "url": "https://www.fab.com/listings/00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "assetId": "c1b2c3d4e5f60718293a4b5c6d7e8f92",
+      "assetNamespace": "89efe5924d3d467c839449ab6ab52e7f",
+      "description": "",
+      "distributionMethod": "COMPLETE_PROJECT",
+      "projectVersions": null,
+      "source": "fab",
+      "title": "  ",
+      "url": "https://www.fab.com/listings/00000000-0000-0000-0000-000000000003"
+    }
+  ]
+}

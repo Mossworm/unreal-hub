@@ -1,0 +1,17 @@
+{
+  "access_token": "fixture-access-token",
+  "expires_in": 7200,
+  "expires_at": "2026-01-01T02:00:00.000Z",
+  "token_type": "bearer",
+  "refresh_token": "fixture-refresh-token",
+  "refresh_expires": 28800,
+  "refresh_expires_at": "2026-01-01T08:00:00.000Z",
+  "account_id": "4f1c7d2e9a8b4c3d9e0f1a2b3c4d5e6f",
+  "client_id": "34a02cf8f4414e29b15921876da36f9a",
+  "internal_client": true,
+  "client_service": "launcher",
+  "displayName": "FixtureUser",
+  "app": "launcher",
+  "in_app_id": "4f1c7d2e9a8b4c3d9e0f1a2b3c4d5e6f",
+  "device_id": "fixture-device"
+}

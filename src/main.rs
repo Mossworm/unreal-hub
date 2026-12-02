@@ -4,6 +4,7 @@
 mod i18n;
 mod dotnet;
 mod engines;
+mod fab;
 mod paths;
 mod platform;
 mod project_build;

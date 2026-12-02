@@ -8,6 +8,7 @@ use crate::ui::components::{Button, Icon, IconButton, icon};
 use crate::ui::dialogs::{
     CacheCleanupDialog, ChangeEngineDialog, ChangeEngineMode, DialogEvent, RemoveEngineDialog,
 };
+use crate::ui::fab_view::FabView;
 use crate::ui::installs_view::{InstallsEvent, InstallsView};
 use crate::ui::new_project_dialog::NewProjectDialog;
 use crate::ui::projects_view::{ProjectsEvent, ProjectsView};
@@ -78,6 +79,7 @@ pub struct HubView {
     tab: Tab,
     projects: Entity<ProjectsView>,
     installs: Entity<InstallsView>,
+    fab: Entity<FabView>,
     modal: Option<Modal>,
     modal_subscription: Option<Subscription>,
     toasts: Vec<ActiveToast>,
@@ -98,6 +100,7 @@ impl HubView {
     ) -> Self {
         let projects = cx.new(|cx| ProjectsView::new(state.clone(), window, cx));
         let installs = cx.new(|cx| InstallsView::new(state.clone(), cx));
+        let fab = cx.new(|cx| FabView::new(state.clone(), cx));
         let tab = state.read(cx).settings.last_tab;
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
@@ -148,6 +151,7 @@ impl HubView {
             tab,
             projects,
             installs,
+            fab,
             modal: None,
             modal_subscription: None,
             toasts: Vec::new(),
@@ -167,10 +171,20 @@ impl HubView {
         for toast in startup_toasts {
             view.push_toast(toast, cx);
         }
-        if tab == Tab::Installs {
-            state.update(cx, |state, cx| state.ensure_engine_sizes(cx));
+        match view.effective_tab(cx) {
+            Tab::Installs => state.update(cx, |state, cx| state.ensure_engine_sizes(cx)),
+            Tab::Fab => view.fab.update(cx, |fab, cx| fab.ensure_started(cx)),
+            Tab::Projects => {}
         }
         view
+    }
+
+    fn effective_tab(&self, cx: &Context<Self>) -> Tab {
+        if self.tab == Tab::Fab && !self.state.read(cx).settings.fab_library_enabled {
+            Tab::Projects
+        } else {
+            self.tab
+        }
     }
 
     fn apply_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -541,6 +555,9 @@ impl HubView {
                 state.ensure_engine_sizes(cx);
             }
         });
+        if tab == Tab::Fab {
+            self.fab.update(cx, |fab, cx| fab.ensure_started(cx));
+        }
         cx.notify();
     }
 
@@ -650,8 +667,10 @@ impl HubView {
     }
 
     fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let current_tab = self.effective_tab(cx);
+        let fab_enabled = self.state.read(cx).settings.fab_library_enabled;
         let item = |id: &'static str, label: &'static str, item_icon: Icon, tab: Tab| {
-            let selected = self.tab == tab;
+            let selected = current_tab == tab;
             div()
                 .id(id)
                 .flex()
@@ -705,6 +724,9 @@ impl HubView {
                 Icon::Installs,
                 Tab::Installs,
             ))
+            .when(fab_enabled, |this| {
+                this.child(item("tab-fab", "Fab", Icon::Cube, Tab::Fab))
+            })
     }
 
     fn render_toasts(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -757,9 +779,10 @@ impl Render for HubView {
         let theme = Theme::of(cx);
         let scale = self.state.read(cx).settings.ui_scale_factor();
         window.set_rem_size(px(16.0 * scale));
-        let content: AnyView = match self.tab {
+        let content: AnyView = match self.effective_tab(cx) {
             Tab::Projects => self.projects.clone().into(),
             Tab::Installs => self.installs.clone().into(),
+            Tab::Fab => self.fab.clone().into(),
         };
         let drop_highlight = theme.highlight;
         let update_banner = self.render_update_banner(&theme, cx);

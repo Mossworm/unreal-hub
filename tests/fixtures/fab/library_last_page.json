@@ -1,0 +1,15 @@
+{
+  "cursors": { "next": null },
+  "results": [
+    {
+      "assetId": "d1b2c3d4e5f60718293a4b5c6d7e8f93",
+      "assetNamespace": "89efe5924d3d467c839449ab6ab52e7f",
+      "description": "Fixture with an unknown distribution method",
+      "distributionMethod": "SOMETHING_NEW",
+      "projectVersions": [{ "artifactId": "FixtureNew", "engineVersions": ["5.7"] }],
+      "source": "fab",
+      "title": "Fixture Unknown",
+      "url": "https://www.fab.com/listings/00000000-0000-0000-0000-000000000004"
+    }
+  ]
+}
