@@ -38,7 +38,12 @@ https://github.com/user-attachments/assets/d5e60edd-c5df-4ff2-97bb-1be7849e48c6
     <td align="center" width="50%"><img src="docs/screenshots/new-project.png" alt="The New Project dialog with templates and engine selection"><br><sub>New project</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/settings.png" alt="Settings: language, tray, start with Windows, updates"><br><sub>Settings</sub></td>
   </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/fab.png" alt="fab"><br><sub>Fab</sub></td>
+  </tr>
 </table>
+
+
 
 ---
 

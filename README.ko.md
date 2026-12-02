@@ -38,6 +38,9 @@ https://github.com/user-attachments/assets/d5e60edd-c5df-4ff2-97bb-1be7849e48c6
     <td align="center" width="50%"><img src="docs/screenshots/new-project.png" alt="템플릿과 엔진을 고르는 새 프로젝트 창"><br><sub>새 프로젝트</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/settings.png" alt="언어, 트레이, 시작 시 실행, 업데이트 설정"><br><sub>설정</sub></td>
   </tr>
+  <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/fab.png" alt="fab"><br><sub>Fab</sub></td>
+  </tr>
 </table>
 
 ---
