@@ -145,6 +145,7 @@ fn open_main_window(loaded: LoadedState, launched_at_startup: bool, cx: &mut App
 }
 
 fn main() {
+    platform::prepare_process_environment();
     let data_dir = match storage::app_data_dir() {
         Ok(directory) => directory,
         Err(error) => {

@@ -15,6 +15,14 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 pub const AUTOSTART_ARGUMENT: &str = "--autostart";
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WebViewBounds {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 pub fn editor_executable(engine_root: &Path) -> Option<PathBuf> {
     editor_binary_candidates(engine_root)
         .into_iter()

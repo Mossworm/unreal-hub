@@ -1,3 +1,4 @@
+use super::WebViewBounds;
 use crate::toolchain::{ToolchainRequirements, ToolchainStatus};
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
@@ -204,4 +205,30 @@ pub fn protect_user_data(data: &[u8]) -> Result<Vec<u8>> {
 
 pub fn unprotect_user_data(data: &[u8]) -> Result<Vec<u8>> {
     Ok(data.to_vec())
+}
+
+pub fn prepare_process_environment() {}
+
+pub struct EmbeddedWebView;
+
+impl EmbeddedWebView {
+    pub fn new(
+        _parent: raw_window_handle::RawWindowHandle,
+        _url: &str,
+        _data_directory: PathBuf,
+        _bounds: WebViewBounds,
+    ) -> Result<Self> {
+        bail!(tr!(
+            "이 플랫폼에서는 내장 웹 브라우저를 지원하지 않습니다",
+            "The embedded web browser is not supported on this platform"
+        ))
+    }
+
+    pub fn set_bounds(&self, _bounds: WebViewBounds) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn set_visible(&self, _visible: bool) -> Result<()> {
+        Ok(())
+    }
 }

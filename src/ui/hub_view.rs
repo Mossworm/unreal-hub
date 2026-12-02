@@ -10,6 +10,7 @@ use crate::ui::dialogs::{
 };
 use crate::ui::fab_install_dialog::FabInstallDialog;
 use crate::ui::fab_view::{FabEvent, FabView};
+use crate::ui::fab_web_view::FabWebView;
 use crate::ui::installs_view::{InstallsEvent, InstallsView};
 use crate::ui::new_project_dialog::NewProjectDialog;
 use crate::ui::projects_view::{ProjectsEvent, ProjectsView};
@@ -84,6 +85,7 @@ pub struct HubView {
     tab: Tab,
     projects: Entity<ProjectsView>,
     installs: Entity<InstallsView>,
+    fab_web: Entity<FabWebView>,
     fab: Entity<FabView>,
     modal: Option<Modal>,
     modal_subscription: Option<Subscription>,
@@ -105,6 +107,7 @@ impl HubView {
     ) -> Self {
         let projects = cx.new(|cx| ProjectsView::new(state.clone(), window, cx));
         let installs = cx.new(|cx| InstallsView::new(state.clone(), cx));
+        let fab_web = cx.new(|_| FabWebView::new());
         let fab = cx.new(|cx| FabView::new(state.clone(), cx));
         let tab = state.read(cx).settings.last_tab;
         let focus_handle = cx.focus_handle();
@@ -157,6 +160,7 @@ impl HubView {
             tab,
             projects,
             installs,
+            fab_web,
             fab,
             modal: None,
             modal_subscription: None,
@@ -180,7 +184,7 @@ impl HubView {
         match view.tab {
             Tab::Installs => state.update(cx, |state, cx| state.ensure_engine_sizes(cx)),
             Tab::Fab => view.fab.update(cx, |fab, cx| fab.ensure_started(cx)),
-            Tab::Projects => {}
+            Tab::Projects | Tab::FabWeb => {}
         }
         view
     }
@@ -739,6 +743,7 @@ impl HubView {
                 Icon::Installs,
                 Tab::Installs,
             ))
+            .child(item("tab-fab-web", "Fab.com", Icon::Globe, Tab::FabWeb))
             .child(item("tab-fab", "Fab", Icon::Cube, Tab::Fab))
     }
 
@@ -795,8 +800,12 @@ impl Render for HubView {
         let content: AnyView = match self.tab {
             Tab::Projects => self.projects.clone().into(),
             Tab::Installs => self.installs.clone().into(),
+            Tab::FabWeb => self.fab_web.clone().into(),
             Tab::Fab => self.fab.clone().into(),
         };
+        let web_visible = self.tab == Tab::FabWeb && self.modal.is_none();
+        self.fab_web
+            .update(cx, |fab_web, _| fab_web.set_visible(web_visible));
         let drop_highlight = theme.highlight;
         let update_banner = self.render_update_banner(&theme, cx);
         div()

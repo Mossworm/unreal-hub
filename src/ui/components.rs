@@ -16,6 +16,7 @@ pub enum Icon {
     Cube,
     Folder,
     FolderOpen,
+    Globe,
     Installs,
     Logo,
     More,
@@ -33,7 +34,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 21] = [
+    pub const ALL: [Icon; 22] = [
         Icon::Check,
         Icon::ChevronDown,
         Icon::ChevronUp,
@@ -41,6 +42,7 @@ impl Icon {
         Icon::Cube,
         Icon::Folder,
         Icon::FolderOpen,
+        Icon::Globe,
         Icon::Installs,
         Icon::Logo,
         Icon::More,
@@ -66,6 +68,7 @@ impl Icon {
             Icon::Cube => "icons/cube.svg",
             Icon::Folder => "icons/folder.svg",
             Icon::FolderOpen => "icons/folder_open.svg",
+            Icon::Globe => "icons/globe.svg",
             Icon::Installs => "icons/installs.svg",
             Icon::Logo => "icons/logo.svg",
             Icon::More => "icons/more.svg",

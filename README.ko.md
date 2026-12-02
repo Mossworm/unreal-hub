@@ -39,6 +39,7 @@ https://github.com/user-attachments/assets/d5e60edd-c5df-4ff2-97bb-1be7849e48c6
     <td align="center" width="50%"><img src="docs/screenshots/settings.png" alt="언어, 트레이, 시작 시 실행, 업데이트 설정"><br><sub>설정</sub></td>
   </tr>
   <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/fab-com.png" alt="fab-com"><br><sub>Fab.com</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/fab.png" alt="fab"><br><sub>Fab</sub></td>
   </tr>
 </table>
@@ -205,7 +206,7 @@ Fab 탭은 내가 가진 Fab 에셋과 플러그인을 보여 주고, Epic Games
 
 ## 상태
 
-버전 1.1.1이며, 제작자가 매일 쓰고 있습니다. 아직 다듬어지지 않은 부분이 있습니다.
+버전 1.2.0이며, 제작자가 매일 쓰고 있습니다. 아직 다듬어지지 않은 부분이 있습니다.
 
 - 지금은 Windows만 지원합니다.
 - 설치 파일은 서명되어 있지 않습니다. 설치 항목의 안내를 참고하세요.

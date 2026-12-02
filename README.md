@@ -39,6 +39,7 @@ https://github.com/user-attachments/assets/d5e60edd-c5df-4ff2-97bb-1be7849e48c6
     <td align="center" width="50%"><img src="docs/screenshots/settings.png" alt="Settings: language, tray, start with Windows, updates"><br><sub>Settings</sub></td>
   </tr>
   <tr>
+    <td align="center" width="50%"><img src="docs/screenshots/fab-com.png" alt="fab-com"><br><sub>Fab.com</sub></td>
     <td align="center" width="50%"><img src="docs/screenshots/fab.png" alt="fab"><br><sub>Fab</sub></td>
   </tr>
 </table>
@@ -211,7 +212,7 @@ hub never contacts Fab.
 
 ## Status
 
-Version 1.1.1, in daily use by the author. Expect rough edges:
+Version 1.2.0, in daily use by the author. Expect rough edges:
 
 - Windows only for now.
 - The installer is unsigned; see the note under Install.

@@ -3,6 +3,7 @@ pub mod components;
 pub mod dialogs;
 pub mod fab_install_dialog;
 pub mod fab_view;
+pub mod fab_web_view;
 pub mod hub_view;
 pub mod installs_view;
 pub mod new_project_dialog;
@@ -37,6 +38,7 @@ impl Assets {
             "icons/cube.svg" => include_bytes!("../assets/icons/cube.svg"),
             "icons/folder.svg" => include_bytes!("../assets/icons/folder.svg"),
             "icons/folder_open.svg" => include_bytes!("../assets/icons/folder_open.svg"),
+            "icons/globe.svg" => include_bytes!("../assets/icons/globe.svg"),
             "icons/installs.svg" => include_bytes!("../assets/icons/installs.svg"),
             "icons/logo.svg" => include_bytes!("../assets/icons/logo.svg"),
             "icons/more.svg" => include_bytes!("../assets/icons/more.svg"),

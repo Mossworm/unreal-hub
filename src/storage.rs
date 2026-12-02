@@ -32,6 +32,7 @@ pub enum Tab {
     #[default]
     Projects,
     Installs,
+    FabWeb,
     Fab,
 }
 

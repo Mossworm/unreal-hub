@@ -1,3 +1,4 @@
+use super::WebViewBounds;
 use crate::toolchain::{
     InstanceSummary, ToolVersion, ToolchainRequirements, ToolchainStatus, VisualStudioInstance,
     evaluate, join_windows_arguments, parse_vswhere_instances,
@@ -843,6 +844,73 @@ pub fn unprotect_user_data(data: &[u8]) -> Result<Vec<u8>> {
         bail!("CryptUnprotectData failed with error {error}");
     }
     Ok(copy_and_free_blob(&output))
+}
+
+pub fn prepare_process_environment() {
+    unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
+}
+
+pub struct EmbeddedWebView {
+    webview: wry::WebView,
+    _context: wry::WebContext,
+}
+
+struct ParentWindow(RawWindowHandle);
+
+impl HasWindowHandle for ParentWindow {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
+    }
+}
+
+fn webview_rect(bounds: WebViewBounds) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::LogicalPosition::new(bounds.x, bounds.y).into(),
+        size: wry::dpi::LogicalSize::new(bounds.width.max(0.0), bounds.height.max(0.0)).into(),
+    }
+}
+
+impl EmbeddedWebView {
+    pub fn new(
+        parent: RawWindowHandle,
+        url: &str,
+        data_directory: PathBuf,
+        bounds: WebViewBounds,
+    ) -> Result<Self> {
+        std::fs::create_dir_all(&data_directory).with_context(|| {
+            format!(
+                "Cannot create the web view data directory {}",
+                data_directory.display()
+            )
+        })?;
+        let mut context = wry::WebContext::new(Some(data_directory));
+        let webview = wry::WebViewBuilder::new_with_web_context(&mut context)
+            .with_url(url)
+            .with_bounds(webview_rect(bounds))
+            .build_as_child(&ParentWindow(parent))
+            .context(tr!(
+                "내장 웹 브라우저(WebView2)를 시작하지 못했습니다",
+                "Failed to start the embedded web browser (WebView2)"
+            ))?;
+        Ok(Self {
+            webview,
+            _context: context,
+        })
+    }
+
+    pub fn set_bounds(&self, bounds: WebViewBounds) -> Result<()> {
+        self.webview
+            .set_bounds(webview_rect(bounds))
+            .context("Cannot resize the web view")
+    }
+
+    pub fn set_visible(&self, visible: bool) -> Result<()> {
+        self.webview
+            .set_visible(visible)
+            .context("Cannot change the web view visibility")
+    }
 }
 
 #[cfg(test)]
