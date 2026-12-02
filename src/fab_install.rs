@@ -16,13 +16,22 @@ const CHUNK_ATTEMPTS: usize = 3;
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
 const CONTENT_PREFIX: &str = "Content";
+const PLUGINS_DIRECTORY: &str = "Plugins";
+const PLUGIN_DESCRIPTOR_EXTENSION: &str = ".uplugin";
 const STAGING_DIRECTORY: &str = "UnrealHubFabDownload";
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 const CONFLICT_SAMPLE_SIZE: usize = 3;
 const USER_AGENT: &str = concat!("UnrealHub/", env!("CARGO_PKG_VERSION"));
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallKind {
+    AssetPack,
+    Plugin,
+}
+
 #[derive(Clone)]
 pub struct InstallRequest {
+    pub kind: InstallKind,
     pub session: FabSession,
     pub asset_id: String,
     pub namespace: String,
@@ -62,15 +71,20 @@ impl InstallProgress {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallOutcome {
-    Installed {
-        file_count: usize,
-        total_bytes: u64,
-    },
-    Conflicts {
+    Installed { file_count: usize, total_bytes: u64 },
+    Conflicts(Conflict),
+    Cancelled,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    Files {
         existing: usize,
         sample: Vec<String>,
     },
-    Cancelled,
+    PluginFolder {
+        folder: String,
+    },
 }
 
 #[derive(Debug)]
@@ -230,12 +244,11 @@ fn download_manifest(agent: &ureq::Agent, info: &DownloadInfo) -> Result<Manifes
     )))
 }
 
-pub fn content_relative_path(name: &str) -> Option<PathBuf> {
-    let mut parts = name.split(['/', '\\']);
-    if parts.next()? != CONTENT_PREFIX {
-        return None;
-    }
-    let mut path = PathBuf::from(CONTENT_PREFIX);
+fn safe_relative_path<'a>(
+    base: PathBuf,
+    parts: impl IntoIterator<Item = &'a str>,
+) -> Option<PathBuf> {
+    let mut path = base;
     let mut has_file = false;
     for part in parts {
         if part.is_empty() || part == "." || part == ".." || part.contains(':') {
@@ -250,13 +263,30 @@ pub fn content_relative_path(name: &str) -> Option<PathBuf> {
     (has_file && normal).then_some(path)
 }
 
+fn manifest_parts(name: &str) -> std::str::Split<'_, [char; 2]> {
+    name.split(['/', '\\'])
+}
+
+pub fn content_relative_path(name: &str) -> Option<PathBuf> {
+    let mut parts = manifest_parts(name);
+    if parts.next()? != CONTENT_PREFIX {
+        return None;
+    }
+    safe_relative_path(PathBuf::from(CONTENT_PREFIX), parts)
+}
+
 struct PlannedFile<'a> {
     file: &'a ManifestFile,
     relative: PathBuf,
 }
 
-fn plan_files(manifest: &Manifest) -> Vec<PlannedFile<'_>> {
-    manifest
+struct InstallPlan<'a> {
+    files: Vec<PlannedFile<'a>>,
+    plugin_folder: Option<PathBuf>,
+}
+
+fn plan_asset_pack(manifest: &Manifest) -> Result<InstallPlan<'_>> {
+    let files: Vec<PlannedFile<'_>> = manifest
         .files
         .iter()
         .filter(|file| !file.is_symlink)
@@ -266,7 +296,111 @@ fn plan_files(manifest: &Manifest) -> Vec<PlannedFile<'_>> {
                 file,
             })
         })
-        .collect()
+        .collect();
+    if files.is_empty() {
+        return Err(tr_anyhow!(
+            "이 에셋에는 프로젝트에 추가할 Content 폴더가 없습니다",
+            "This asset has no Content folder to add to a project"
+        ));
+    }
+    Ok(InstallPlan {
+        files,
+        plugin_folder: None,
+    })
+}
+
+fn is_valid_plugin_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        })
+}
+
+fn plan_plugin(manifest: &Manifest) -> Result<InstallPlan<'_>> {
+    let descriptor = manifest
+        .files
+        .iter()
+        .filter(|file| !file.is_symlink)
+        .filter(|file| {
+            file.name
+                .to_ascii_lowercase()
+                .ends_with(PLUGIN_DESCRIPTOR_EXTENSION)
+        })
+        .min_by_key(|file| manifest_parts(&file.name).count())
+        .ok_or_else(|| {
+            tr_anyhow!(
+                "이 에셋에서 플러그인(.uplugin)을 찾을 수 없습니다",
+                "No plugin (.uplugin) was found in this asset"
+            )
+        })?;
+    let mut descriptor_parts: Vec<&str> = manifest_parts(&descriptor.name).collect();
+    let descriptor_file = descriptor_parts.pop().unwrap_or_default();
+    let plugin_name = descriptor_file
+        .get(
+            ..descriptor_file
+                .len()
+                .saturating_sub(PLUGIN_DESCRIPTOR_EXTENSION.len()),
+        )
+        .unwrap_or_default();
+    if !is_valid_plugin_name(plugin_name) {
+        return Err(tr_anyhow!(
+            "플러그인 이름을 사용할 수 없습니다: {plugin_name}",
+            "The plugin name cannot be used: {plugin_name}"
+        ));
+    }
+    let plugin_folder = PathBuf::from(PLUGINS_DIRECTORY).join(plugin_name);
+    let files: Vec<PlannedFile<'_>> = manifest
+        .files
+        .iter()
+        .filter(|file| !file.is_symlink)
+        .filter_map(|file| {
+            let mut parts = manifest_parts(&file.name);
+            for expected in &descriptor_parts {
+                if parts.next()? != *expected {
+                    return None;
+                }
+            }
+            Some(PlannedFile {
+                relative: safe_relative_path(plugin_folder.clone(), parts)?,
+                file,
+            })
+        })
+        .collect();
+    Ok(InstallPlan {
+        files,
+        plugin_folder: Some(plugin_folder),
+    })
+}
+
+fn plan_install(manifest: &Manifest, kind: InstallKind) -> Result<InstallPlan<'_>> {
+    match kind {
+        InstallKind::AssetPack => plan_asset_pack(manifest),
+        InstallKind::Plugin => plan_plugin(manifest),
+    }
+}
+
+fn find_conflict(plan: &InstallPlan<'_>, project_dir: &Path) -> Option<Conflict> {
+    if let Some(folder) = &plan.plugin_folder {
+        return project_dir
+            .join(folder)
+            .exists()
+            .then(|| Conflict::PluginFolder {
+                folder: folder.to_string_lossy().replace('\\', "/"),
+            });
+    }
+    let existing: Vec<&PlannedFile<'_>> = plan
+        .files
+        .iter()
+        .filter(|planned| project_dir.join(&planned.relative).exists())
+        .collect();
+    (!existing.is_empty()).then(|| Conflict::Files {
+        existing: existing.len(),
+        sample: existing
+            .iter()
+            .take(CONFLICT_SAMPLE_SIZE)
+            .map(|planned| planned.file.name.clone())
+            .collect(),
+    })
 }
 
 struct ChunkWrite {
@@ -534,11 +668,12 @@ fn file_sha1(path: &Path, cancel: &AtomicBool) -> Result<Sha1Hash> {
 fn install_files(
     manifest: &Manifest,
     base_urls: &[String],
-    files: &[PlannedFile<'_>],
+    plan: &InstallPlan<'_>,
     project_dir: &Path,
     cancel: &AtomicBool,
     reporter: &ProgressReporter<'_>,
 ) -> Result<u64> {
+    let files = plan.files.as_slice();
     let staging = StagingDirectory::create(project_dir)?;
     for (index, planned) in files.iter().enumerate() {
         let path = staging.file_path(index);
@@ -570,6 +705,12 @@ fn install_files(
     }
 
     check_cancel(cancel)?;
+    if let Some(folder) = &plan.plugin_folder {
+        let existing = project_dir.join(folder);
+        if existing.exists() {
+            crate::projects::delete_paths(&[existing], crate::projects::DeleteMode::Trash)?;
+        }
+    }
     for (index, planned) in files.iter().enumerate() {
         reporter.send(
             InstallProgress {
@@ -614,26 +755,11 @@ fn run_install(
     let agent = download_agent();
     let manifest = download_manifest(&agent, &info)?;
     check_cancel(cancel)?;
-    let files = plan_files(&manifest);
-    if files.is_empty() {
-        return Err(tr_anyhow!(
-            "이 에셋에는 프로젝트에 추가할 Content 폴더가 없습니다",
-            "This asset has no Content folder to add to a project"
-        ));
-    }
-    let existing: Vec<&PlannedFile<'_>> = files
-        .iter()
-        .filter(|planned| request.project_dir.join(&planned.relative).exists())
-        .collect();
-    if !existing.is_empty() && !request.overwrite {
-        return Ok(InstallOutcome::Conflicts {
-            existing: existing.len(),
-            sample: existing
-                .iter()
-                .take(CONFLICT_SAMPLE_SIZE)
-                .map(|planned| planned.file.name.clone())
-                .collect(),
-        });
+    let plan = plan_install(&manifest, request.kind)?;
+    if !request.overwrite
+        && let Some(conflict) = find_conflict(&plan, &request.project_dir)
+    {
+        return Ok(InstallOutcome::Conflicts(conflict));
     }
     let base_urls: Vec<String> = if info.distribution_point_base_urls.is_empty() {
         info.distribution_points
@@ -650,18 +776,18 @@ fn run_install(
     let total_bytes = install_files(
         &manifest,
         &base_urls,
-        &files,
+        &plan,
         &request.project_dir,
         cancel,
         reporter,
     )?;
     Ok(InstallOutcome::Installed {
-        file_count: files.len(),
+        file_count: plan.files.len(),
         total_bytes,
     })
 }
 
-pub fn install_asset_pack(
+pub fn install(
     data_dir: &Path,
     request: InstallRequest,
     cancel: &AtomicBool,
@@ -716,7 +842,7 @@ mod tests {
     #[test]
     fn plans_content_files_and_chunk_writes() {
         let manifest = Manifest::parse(JSON_MANIFEST).unwrap();
-        let files = plan_files(&manifest);
+        let files = plan_asset_pack(&manifest).unwrap().files;
         let names: Vec<&str> = files
             .iter()
             .map(|planned| planned.file.name.as_str())
@@ -747,7 +873,7 @@ mod tests {
     #[test]
     fn assembles_staged_files_from_chunks() {
         let manifest = Manifest::parse(JSON_MANIFEST).unwrap();
-        let files = plan_files(&manifest);
+        let files = plan_asset_pack(&manifest).unwrap().files;
         let jobs = chunk_jobs(&manifest, &files).unwrap();
         let project = tempfile::tempdir().unwrap();
         let staging = StagingDirectory::create(project.path()).unwrap();
@@ -810,5 +936,113 @@ mod tests {
             total: 10,
         };
         assert_eq!(half.fraction(), Some(0.5));
+    }
+
+    fn manifest_with(names: &[&str]) -> Manifest {
+        Manifest {
+            feature_level: 21,
+            chunks: std::collections::HashMap::new(),
+            files: names
+                .iter()
+                .map(|name| ManifestFile {
+                    name: (*name).to_string(),
+                    sha1: [0; 20],
+                    parts: Vec::new(),
+                    is_symlink: false,
+                })
+                .collect(),
+        }
+    }
+
+    fn planned_paths(plan: &InstallPlan<'_>) -> Vec<PathBuf> {
+        plan.files
+            .iter()
+            .map(|planned| planned.relative.clone())
+            .collect()
+    }
+
+    #[test]
+    fn plans_plugin_into_project_plugins_folder() {
+        let manifest = manifest_with(&[
+            "Engine/Plugins/Marketplace/LineOfSi65fd4e182029V13/LineOfSight.uplugin",
+            "Engine/Plugins/Marketplace/LineOfSi65fd4e182029V13/Binaries/Win64/UnrealEditor-LineOfSight.dll",
+            "Engine/Plugins/Marketplace/LineOfSi65fd4e182029V13/Content/Sub Dir/M_Sight.uasset",
+            "Engine/Plugins/Marketplace/LineOfSi65fd4e182029V13/Source/Nested/Other.uplugin",
+            "Engine/Plugins/Marketplace/Other/Ignored.txt",
+            "README.txt",
+        ]);
+        let plan = plan_install(&manifest, InstallKind::Plugin).unwrap();
+        let root = PathBuf::from("Plugins").join("LineOfSight");
+        assert_eq!(plan.plugin_folder.as_deref(), Some(root.as_path()));
+        assert_eq!(
+            planned_paths(&plan),
+            [
+                root.join("LineOfSight.uplugin"),
+                root.join("Binaries")
+                    .join("Win64")
+                    .join("UnrealEditor-LineOfSight.dll"),
+                root.join("Content").join("Sub Dir").join("M_Sight.uasset"),
+                root.join("Source").join("Nested").join("Other.uplugin"),
+            ]
+        );
+    }
+
+    #[test]
+    fn plans_plugin_at_manifest_root() {
+        let manifest = manifest_with(&["Bridge.uplugin", "Binaries/Win64/Bridge.dll"]);
+        let plan = plan_install(&manifest, InstallKind::Plugin).unwrap();
+        let root = PathBuf::from("Plugins").join("Bridge");
+        assert_eq!(
+            planned_paths(&plan),
+            [
+                root.join("Bridge.uplugin"),
+                root.join("Binaries").join("Win64").join("Bridge.dll")
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_plugins_without_a_usable_descriptor() {
+        assert!(plan_install(&manifest_with(&["Content/A.uasset"]), InstallKind::Plugin).is_err());
+        assert!(
+            plan_install(
+                &manifest_with(&["Engine/Plugins/Bad Name/Bad Name.uplugin"]),
+                InstallKind::Plugin
+            )
+            .is_err()
+        );
+        assert!(plan_install(&manifest_with(&["Pack.png"]), InstallKind::AssetPack).is_err());
+        let escaping = manifest_with(&["P/Good.uplugin", "P/../../Escape.dll"]);
+        let plan = plan_install(&escaping, InstallKind::Plugin).unwrap();
+        assert_eq!(plan.files.len(), 1);
+    }
+
+    #[test]
+    fn detects_conflicts_per_install_kind() {
+        let project = tempfile::tempdir().unwrap();
+        let plugin = manifest_with(&["P/Sight.uplugin"]);
+        let plugin_plan = plan_install(&plugin, InstallKind::Plugin).unwrap();
+        assert_eq!(find_conflict(&plugin_plan, project.path()), None);
+        std::fs::create_dir_all(project.path().join("Plugins").join("Sight")).unwrap();
+        assert_eq!(
+            find_conflict(&plugin_plan, project.path()),
+            Some(Conflict::PluginFolder {
+                folder: "Plugins/Sight".into()
+            })
+        );
+
+        let pack = manifest_with(&["Content/Pack/A.uasset", "Content/Pack/B.uasset"]);
+        let pack_plan = plan_install(&pack, InstallKind::AssetPack).unwrap();
+        assert_eq!(find_conflict(&pack_plan, project.path()), None);
+        let existing = project.path().join("Content").join("Pack");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::write(existing.join("B.uasset"), b"old").unwrap();
+        assert_eq!(
+            find_conflict(&pack_plan, project.path()),
+            Some(Conflict::Files {
+                existing: 1,
+                sample: vec!["Content/Pack/B.uasset".into()]
+            })
+        );
     }
 }

@@ -190,8 +190,7 @@ fn is_plugin_method(distribution_method: &str) -> bool {
 }
 
 impl FabLibraryItem {
-    #[cfg(test)]
-    fn is_plugin(&self) -> bool {
+    pub fn is_plugin(&self) -> bool {
         is_plugin_method(&self.distribution_method)
     }
 

@@ -559,7 +559,7 @@ impl FabView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let installable = item.is_asset_pack()
+        let installable = (item.is_asset_pack() || item.is_plugin())
             && !item.project_versions.is_empty()
             && !item.asset_namespace.is_empty();
         let type_color = product_type_color(item.product_type, theme);

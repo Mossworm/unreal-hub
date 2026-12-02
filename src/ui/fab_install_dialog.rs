@@ -1,6 +1,6 @@
 use crate::fab::{self, FabLibraryItem, FabProjectVersion, FabSession};
 use crate::fab_install::{
-    InstallOutcome, InstallProgress, InstallRequest, InstallStage, install_asset_pack,
+    Conflict, InstallKind, InstallOutcome, InstallProgress, InstallRequest, InstallStage, install,
 };
 use crate::projects::{ProjectPresence, ProjectRow};
 use crate::state::{HubState, ToastKind};
@@ -26,10 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Phase {
     Choosing,
-    Conflicts {
-        existing: usize,
-        sample: Vec<String>,
-    },
+    Conflicts(Conflict),
     Running(InstallProgress),
     Cancelling,
 }
@@ -38,6 +35,7 @@ pub struct FabInstallDialog {
     state: Entity<HubState>,
     session: FabSession,
     item: FabLibraryItem,
+    kind: InstallKind,
     projects: Vec<ProjectRow>,
     selected_project: Option<String>,
     selected_version: Option<usize>,
@@ -88,10 +86,16 @@ impl FabInstallDialog {
             })
             .or_else(|| projects.first())
             .map(|row| row.key.clone());
+        let kind = if item.is_plugin() {
+            InstallKind::Plugin
+        } else {
+            InstallKind::AssetPack
+        };
         let mut dialog = Self {
             state,
             session,
             item,
+            kind,
             projects,
             selected_project,
             selected_version: None,
@@ -147,7 +151,7 @@ impl FabInstallDialog {
     }
 
     pub fn confirm(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let overwrite = matches!(self.phase, Phase::Conflicts { .. });
+        let overwrite = matches!(self.phase, Phase::Conflicts(_));
         self.start(overwrite, cx);
     }
 
@@ -197,6 +201,7 @@ impl FabInstallDialog {
             return;
         };
         let request = InstallRequest {
+            kind: self.kind,
             session: self.session.clone(),
             asset_id: self.item.asset_id.clone(),
             namespace: self.item.asset_namespace.clone(),
@@ -218,7 +223,7 @@ impl FabInstallDialog {
                         log::debug!("Fab install progress receiver closed");
                     }
                 };
-                let result = install_asset_pack(&data_dir, request, &worker_cancel, &report);
+                let result = install(&data_dir, request, &worker_cancel, &report);
                 if result_sender.send(result).is_err() {
                     log::debug!("Fab install finished after the dialog closed");
                 }
@@ -269,19 +274,27 @@ impl FabInstallDialog {
                 file_count,
                 total_bytes,
             }) => {
-                let message = trf!(
-                    "{}을(를) {project_name}에 추가했습니다 (파일 {file_count}개, {})",
-                    "Added {} to {project_name} ({file_count} files, {})",
-                    self.item.title,
-                    format_bytes(total_bytes)
-                );
+                let message = match self.kind {
+                    InstallKind::AssetPack => trf!(
+                        "{}을(를) {project_name}에 추가했습니다 (파일 {file_count}개, {})",
+                        "Added {} to {project_name} ({file_count} files, {})",
+                        self.item.title,
+                        format_bytes(total_bytes)
+                    ),
+                    InstallKind::Plugin => trf!(
+                        "{} 플러그인을 {project_name}에 설치했습니다 ({}). 프로젝트를 열면 적용됩니다.",
+                        "Installed the {} plugin in {project_name} ({}). It loads when you open the project.",
+                        self.item.title,
+                        format_bytes(total_bytes)
+                    ),
+                };
                 self.state
                     .update(cx, |state, cx| state.toast(message, ToastKind::Success, cx));
                 cx.emit(DialogEvent::Close);
                 return;
             }
-            Ok(InstallOutcome::Conflicts { existing, sample }) => {
-                self.phase = Phase::Conflicts { existing, sample };
+            Ok(InstallOutcome::Conflicts(conflict)) => {
+                self.phase = Phase::Conflicts(conflict);
             }
             Ok(InstallOutcome::Cancelled) => {}
             Err(error) => {
@@ -466,7 +479,18 @@ impl Render for FabInstallDialog {
             .selected_project
             .as_deref()
             .is_some_and(|key| self.state.read(cx).is_project_running(key));
-        let can_start = self.can_start();
+        let blocked_by_editor = project_running && self.kind == InstallKind::Plugin;
+        let can_start = self.can_start() && !blocked_by_editor;
+        let (start_label, replace_label) = match self.kind {
+            InstallKind::AssetPack => (
+                tr!("추가", "Add"),
+                tr!("덮어쓰고 추가", "Overwrite and Add"),
+            ),
+            InstallKind::Plugin => (
+                tr!("설치", "Install"),
+                tr!("교체하고 설치", "Replace and Install"),
+            ),
+        };
         let footer = match &self.phase {
             Phase::Running(_) | Phase::Cancelling => dialog_footer(&theme).child(
                 Button::new(
@@ -486,13 +510,10 @@ impl Render for FabInstallDialog {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
                 .child(
-                    Button::new(
-                        "fab-install-overwrite",
-                        tr!("덮어쓰고 추가", "Overwrite and Add"),
-                    )
-                    .danger()
-                    .disabled(!can_start)
-                    .on_click(cx.listener(|this, _, _, cx| this.start(true, cx))),
+                    Button::new("fab-install-overwrite", replace_label)
+                        .danger()
+                        .disabled(!can_start)
+                        .on_click(cx.listener(|this, _, _, cx| this.start(true, cx))),
                 ),
             Phase::Choosing => dialog_footer(&theme)
                 .child(
@@ -500,7 +521,7 @@ impl Render for FabInstallDialog {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
                 .child(
-                    Button::new("fab-install-start", tr!("추가", "Add"))
+                    Button::new("fab-install-start", start_label)
                         .primary()
                         .disabled(!can_start)
                         .on_click(cx.listener(|this, _, _, cx| this.start(false, cx))),
@@ -511,7 +532,17 @@ impl Render for FabInstallDialog {
             Phase::Cancelling => {
                 Some(spinner_text(&theme, tr!("취소하는 중…", "Cancelling…")).into_any_element())
             }
-            Phase::Conflicts { existing, sample } => {
+            Phase::Conflicts(Conflict::PluginFolder { folder }) => Some(
+                warning_note(
+                    &theme,
+                    trf!(
+                        "프로젝트에 이미 {folder} 폴더가 있습니다. 기존 폴더를 휴지통으로 옮기고 새로 설치합니다.",
+                        "The project already has a {folder} folder. It moves to the Recycle Bin and the plugin is installed fresh."
+                    ),
+                )
+                .into_any_element(),
+            ),
+            Phase::Conflicts(Conflict::Files { existing, sample }) => {
                 let more = existing.saturating_sub(sample.len());
                 let mut text = trf!(
                     "프로젝트에 이미 있는 파일 {existing}개를 덮어씁니다.",
@@ -551,27 +582,54 @@ impl Render for FabInstallDialog {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(self.item.title.clone()),
                         )
-                        .child(div().text_color(theme.text_muted).child(tr!(
-                            "에셋 팩의 파일을 프로젝트의 Content 폴더에 추가합니다.",
-                            "Adds the asset pack's files to the project's Content folder."
-                        ))),
+                        .child(div().text_color(theme.text_muted).child(match self.kind {
+                            InstallKind::AssetPack => tr!(
+                                "에셋 팩의 파일을 프로젝트의 Content 폴더에 추가합니다.",
+                                "Adds the asset pack's files to the project's Content folder."
+                            ),
+                            InstallKind::Plugin => tr!(
+                                "플러그인을 프로젝트의 Plugins 폴더에 설치합니다. 엔진 폴더는 건드리지 않습니다.",
+                                "Installs the plugin in the project's Plugins folder. Engine folders are left untouched."
+                            ),
+                        })),
                 )
                 .child(section_label(&theme, tr!("프로젝트", "Project")))
                 .child(self.render_projects(&theme, cx))
-                .child(section_label(&theme, tr!("에셋 버전", "Asset Version")))
+                .child(section_label(
+                    &theme,
+                    match self.kind {
+                        InstallKind::AssetPack => tr!("에셋 버전", "Asset Version"),
+                        InstallKind::Plugin => tr!("플러그인 버전", "Plugin Version"),
+                    },
+                ))
                 .child(self.render_versions(&theme, cx))
                 .when_some(mismatch, |this, engine| {
-                    this.child(warning_note(
-                        &theme,
-                        trf!(
+                    let text = match self.kind {
+                        InstallKind::AssetPack => trf!(
                             "선택한 버전은 이 프로젝트의 엔진(UE {}.{})을 지원하지 않습니다. 에셋이 열리지 않을 수 있습니다.",
                             "The selected version does not support this project's engine (UE {}.{}). The assets may not open.",
                             engine.major,
                             engine.minor
                         ),
+                        InstallKind::Plugin => trf!(
+                            "선택한 버전은 이 프로젝트의 엔진(UE {}.{})용이 아닙니다. 플러그인은 빌드된 엔진 버전에서만 불러올 수 있습니다.",
+                            "The selected version is not built for this project's engine (UE {}.{}). Plugins only load in the engine version they were built for.",
+                            engine.major,
+                            engine.minor
+                        ),
+                    };
+                    this.child(warning_note(&theme, text))
+                })
+                .when(blocked_by_editor, |this| {
+                    this.child(warning_note(
+                        &theme,
+                        tr!(
+                            "이 프로젝트가 에디터에서 열려 있습니다. 에디터를 닫은 뒤 플러그인을 설치하세요.",
+                            "This project is open in the editor. Close the editor, then install the plugin."
+                        ),
                     ))
                 })
-                .when(project_running, |this| {
+                .when(project_running && !blocked_by_editor, |this| {
                     this.child(warning_note(
                         &theme,
                         tr!(
