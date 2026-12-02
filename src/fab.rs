@@ -1,7 +1,6 @@
 use crate::platform;
 use anyhow::{Context as _, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,8 +10,6 @@ const LAUNCHER_BASIC_CREDENTIALS: &str =
 const ACCOUNT_SERVICE: &str = "https://account-public-service-prod03.ol.epicgames.com";
 pub(crate) const FAB_HOST: &str = "https://www.fab.com";
 const SESSION_FILE: &str = "fab_session.bin";
-const LISTING_TYPES_FILE: &str = "fab_listing_types.json";
-const MAX_LISTING_LOOKUPS: usize = 60;
 const LIBRARY_PAGE_SIZE: &str = "100";
 const MAX_LIBRARY_PAGES: usize = 500;
 const REFRESH_MARGIN_SECONDS: i64 = 5 * 60;
@@ -91,21 +88,42 @@ impl ProductType {
     ];
 
     pub fn from_listing_type(listing_type: &str) -> Option<ProductType> {
-        Some(match listing_type {
-            "3d-model" => ProductType::ThreeD,
-            "material" | "decal" | "brush" => ProductType::MaterialsAndTextures,
-            "sprites-and-flipbooks" => ProductType::SpritesAndFlipbooks,
+        let key: String = listing_type
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        let singular = key.strip_suffix('s').unwrap_or(&key);
+        Some(match singular {
+            "3d" | "3dmodel" => ProductType::ThreeD,
+            "materialtexture" | "materialstexture" | "materialandtexture" | "material"
+            | "decal" | "brushe" | "brush" => ProductType::MaterialsAndTextures,
+            "spritesandflipbook" | "spritesflipbook" | "spriteandflipbook" => {
+                ProductType::SpritesAndFlipbooks
+            }
             "hdri" => ProductType::Hdri,
             "animation" => ProductType::Animation,
             "audio" => ProductType::Audio,
             "vfx" => ProductType::Vfx,
             "ui" => ProductType::Ui,
-            "game-system" => ProductType::GameSystem,
-            "game-template" => ProductType::GameTemplate,
-            "tool-and-plugin" => ProductType::ToolAndPlugin,
-            "tutorials-examples" => ProductType::TutorialsAndExamples,
+            "gamesystem" => ProductType::GameSystem,
+            "gametemplate" => ProductType::GameTemplate,
+            "toolsplugin" | "toolsandplugin" | "toolandplugin" => ProductType::ToolAndPlugin,
+            "tutorialsexample" | "tutorialsandexample" => ProductType::TutorialsAndExamples,
             _ => return None,
         })
+    }
+
+    fn classify(listing_type: Option<&str>, distribution_method: &str) -> ProductType {
+        listing_type
+            .and_then(ProductType::from_listing_type)
+            .unwrap_or_else(|| {
+                if is_plugin_method(distribution_method) {
+                    ProductType::ToolAndPlugin
+                } else {
+                    ProductType::Other
+                }
+            })
     }
 
     pub fn label(self) -> &'static str {
@@ -163,17 +181,18 @@ pub struct FabLibraryItem {
     pub url: String,
     pub engine_versions: Vec<String>,
     pub project_versions: Vec<FabProjectVersion>,
-    pub listing_id: Option<String>,
-    pub category_ids: Vec<String>,
     pub category_name: Option<String>,
     pub product_type: ProductType,
 }
 
+fn is_plugin_method(distribution_method: &str) -> bool {
+    distribution_method.to_ascii_uppercase().contains("PLUGIN")
+}
+
 impl FabLibraryItem {
+    #[cfg(test)]
     fn is_plugin(&self) -> bool {
-        self.distribution_method
-            .to_ascii_uppercase()
-            .contains("PLUGIN")
+        is_plugin_method(&self.distribution_method)
     }
 
     pub fn is_asset_pack(&self) -> bool {
@@ -429,7 +448,7 @@ struct LibraryEntry {
     #[serde(default)]
     categories: Option<Vec<LibraryCategory>>,
     #[serde(default)]
-    custom_attributes: Option<Vec<HashMap<String, serde_json::Value>>>,
+    listing_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -443,18 +462,8 @@ struct ProjectVersion {
 
 #[derive(Deserialize)]
 struct LibraryCategory {
-    id: String,
     #[serde(default)]
     name: Option<String>,
-}
-
-fn listing_identifier(attributes: &[HashMap<String, serde_json::Value>]) -> Option<String> {
-    attributes
-        .iter()
-        .find_map(|attribute| attribute.get("ListingIdentifier")?.as_str())
-        .map(str::trim)
-        .filter(|identifier| !identifier.is_empty())
-        .map(str::to_string)
 }
 
 fn version_key(version: &str) -> Vec<u32> {
@@ -513,7 +522,10 @@ fn parse_library_page(body: &str) -> Result<(Vec<FabLibraryItem>, Option<String>
                     .map(|latest| version_key(latest))
                     .unwrap_or_default()
             });
-            let categories = entry.categories.unwrap_or_default();
+            let product_type = ProductType::classify(
+                entry.listing_type.as_deref(),
+                entry.distribution_method.as_deref().unwrap_or_default(),
+            );
             FabLibraryItem {
                 title: entry
                     .title
@@ -525,13 +537,13 @@ fn parse_library_page(body: &str) -> Result<(Vec<FabLibraryItem>, Option<String>
                 distribution_method: entry.distribution_method.unwrap_or_default(),
                 url: entry.url.unwrap_or_default(),
                 engine_versions,
-                listing_id: listing_identifier(&entry.custom_attributes.unwrap_or_default()),
-                category_name: categories
-                    .iter()
-                    .find_map(|category| category.name.clone())
+                category_name: entry
+                    .categories
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find_map(|category| category.name)
                     .filter(|name| !name.trim().is_empty()),
-                category_ids: categories.into_iter().map(|category| category.id).collect(),
-                product_type: ProductType::Other,
+                product_type,
             }
         })
         .collect();
@@ -591,209 +603,6 @@ pub fn fetch_library(session: &FabSession) -> Result<Vec<FabLibraryItem>> {
     Ok(items)
 }
 
-#[derive(Debug, Default)]
-pub struct CategoryTaxonomy {
-    product_types: HashMap<String, BTreeSet<ProductType>>,
-}
-
-#[derive(Deserialize)]
-struct CategoryTree {
-    results: HashMap<String, Vec<CategoryNode>>,
-}
-
-#[derive(Deserialize)]
-struct CategoryNode {
-    uid: String,
-    #[serde(default)]
-    children: Vec<CategoryNode>,
-}
-
-impl CategoryTaxonomy {
-    fn insert_tree(&mut self, product_type: ProductType, nodes: &[CategoryNode]) {
-        for node in nodes {
-            self.product_types
-                .entry(node.uid.clone())
-                .or_default()
-                .insert(product_type);
-            self.insert_tree(product_type, &node.children);
-        }
-    }
-
-    fn candidates(&self, category_ids: &[String]) -> BTreeSet<ProductType> {
-        category_ids
-            .iter()
-            .filter_map(|category| self.product_types.get(category))
-            .flatten()
-            .copied()
-            .collect()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.product_types.is_empty()
-    }
-}
-
-fn parse_category_tree(body: &str) -> Result<CategoryTaxonomy> {
-    let tree: CategoryTree =
-        serde_json::from_str(body).context("Fab category tree is not valid JSON")?;
-    let mut taxonomy = CategoryTaxonomy::default();
-    for (listing_type, nodes) in &tree.results {
-        if let Some(product_type) = ProductType::from_listing_type(listing_type) {
-            taxonomy.insert_tree(product_type, nodes);
-        }
-    }
-    Ok(taxonomy)
-}
-
-fn fetch_public_json(path: &str) -> Result<String> {
-    let url = format!("{FAB_HOST}{path}");
-    let mut response = agent()
-        .get(&url)
-        .header("Accept", "application/json")
-        .call()
-        .with_context(|| format!("Cannot reach {url}"))?;
-    let status = response.status();
-    let body = read_body(&mut response)?;
-    if !status.is_success() {
-        return Err(anyhow!("{url} answered HTTP {status}"));
-    }
-    Ok(body)
-}
-
-fn fetch_category_taxonomy() -> Result<CategoryTaxonomy> {
-    parse_category_tree(&fetch_public_json("/i/taxonomy/categories/tree")?)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListingDetail {
-    listing_type: Option<String>,
-}
-
-fn fetch_listing_type(listing_id: &str) -> Result<Option<String>> {
-    if !listing_id
-        .chars()
-        .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    {
-        return Err(anyhow!("Unexpected listing identifier {listing_id}"));
-    }
-    let body = fetch_public_json(&format!("/i/listings/{listing_id}"))?;
-    let detail: ListingDetail =
-        serde_json::from_str(&body).context("Fab listing detail is not valid JSON")?;
-    Ok(detail.listing_type)
-}
-
-enum Classification {
-    Resolved(ProductType),
-    Ambiguous(BTreeSet<ProductType>),
-}
-
-fn classify(item: &FabLibraryItem, taxonomy: &CategoryTaxonomy) -> Classification {
-    if item.is_plugin() {
-        return Classification::Resolved(ProductType::ToolAndPlugin);
-    }
-    let mut candidates = taxonomy.candidates(&item.category_ids);
-    if candidates.contains(&ProductType::GameSystem) {
-        candidates.remove(&ProductType::ToolAndPlugin);
-    }
-    if candidates.contains(&ProductType::ThreeD) {
-        candidates.remove(&ProductType::SpritesAndFlipbooks);
-    }
-    match candidates.first() {
-        Some(only) if candidates.len() == 1 => Classification::Resolved(*only),
-        _ => Classification::Ambiguous(candidates),
-    }
-}
-
-fn classify_library(
-    items: &mut [FabLibraryItem],
-    taxonomy: &CategoryTaxonomy,
-    mut lookup: impl FnMut(&str) -> Option<String>,
-) {
-    for item in items {
-        item.product_type = match classify(item, taxonomy) {
-            Classification::Resolved(product_type) => product_type,
-            Classification::Ambiguous(candidates) => {
-                let looked_up = item
-                    .listing_id
-                    .as_deref()
-                    .and_then(&mut lookup)
-                    .as_deref()
-                    .and_then(ProductType::from_listing_type);
-                looked_up
-                    .or_else(|| candidates.first().copied())
-                    .unwrap_or(ProductType::Other)
-            }
-        };
-    }
-}
-
-fn listing_types_path(data_dir: &Path) -> PathBuf {
-    data_dir.join(LISTING_TYPES_FILE)
-}
-
-fn load_listing_types(data_dir: &Path) -> HashMap<String, String> {
-    let path = listing_types_path(data_dir);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
-            log::warn!("Ignoring unreadable {}: {error}", path.display());
-            HashMap::new()
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
-        Err(error) => {
-            log::warn!("Cannot read {}: {error}", path.display());
-            HashMap::new()
-        }
-    }
-}
-
-fn classify_with_network(data_dir: &Path, items: &mut [FabLibraryItem]) {
-    let taxonomy = match fetch_category_taxonomy() {
-        Ok(taxonomy) => taxonomy,
-        Err(error) => {
-            log::warn!("Cannot load the Fab category tree: {error:#}");
-            CategoryTaxonomy::default()
-        }
-    };
-    let mut known = load_listing_types(data_dir);
-    let mut changed = false;
-    let mut remaining_lookups = if taxonomy.is_empty() {
-        0
-    } else {
-        MAX_LISTING_LOOKUPS
-    };
-    classify_library(items, &taxonomy, |listing_id| {
-        if let Some(listing_type) = known.get(listing_id) {
-            return Some(listing_type.clone());
-        }
-        if remaining_lookups == 0 {
-            return None;
-        }
-        remaining_lookups -= 1;
-        match fetch_listing_type(listing_id) {
-            Ok(Some(listing_type)) => {
-                known.insert(listing_id.to_string(), listing_type.clone());
-                changed = true;
-                Some(listing_type)
-            }
-            Ok(None) => None,
-            Err(error) => {
-                log::warn!("Cannot look up Fab listing {listing_id}: {error:#}");
-                None
-            }
-        }
-    });
-    if changed {
-        let path = listing_types_path(data_dir);
-        let written = serde_json::to_string_pretty(&known)
-            .map_err(anyhow::Error::from)
-            .and_then(|text| crate::storage::write_atomically(&path, &text));
-        if let Err(error) = written {
-            log::warn!("Cannot save {}: {error:#}", path.display());
-        }
-    }
-}
-
 pub struct SignedInLibrary {
     pub session: FabSession,
     pub items: Vec<FabLibraryItem>,
@@ -832,8 +641,7 @@ pub(crate) fn bearer(session: &FabSession) -> String {
 
 fn refresh_and_fetch(data_dir: &Path, session: FabSession) -> Result<SignedInLibrary> {
     let session = fresh_session(data_dir, session)?;
-    let mut items = fetch_library(&session)?;
-    classify_with_network(data_dir, &mut items);
+    let items = fetch_library(&session)?;
     Ok(SignedInLibrary { session, items })
 }
 
@@ -918,7 +726,6 @@ mod tests {
     const TOKEN_ERROR: &str = include_str!("../tests/fixtures/fab/token_error.json");
     const LIBRARY_PAGE: &str = include_str!("../tests/fixtures/fab/library_page.json");
     const LIBRARY_LAST_PAGE: &str = include_str!("../tests/fixtures/fab/library_last_page.json");
-    const CATEGORY_TREE: &str = include_str!("../tests/fixtures/fab/category_tree.json");
 
     fn sample_session(access_expires_at: i64, refresh_expires_at: i64) -> FabSession {
         FabSession {
@@ -1003,11 +810,7 @@ mod tests {
         assert_eq!(pack.title, "Stylized Forest Pack");
         assert_eq!(pack.engine_versions, ["4.27", "5.0", "5.1", "5.3", "5.4"]);
         assert_eq!(pack.engine_range_label().as_deref(), Some("4.27 – 5.4"));
-        assert_eq!(
-            pack.listing_id.as_deref(),
-            Some("00000000-0000-0000-0000-000000000001")
-        );
-        assert_eq!(pack.category_ids, ["cat-trees"]);
+        assert_eq!(pack.product_type, ProductType::ThreeD);
         assert_eq!(pack.category_name.as_deref(), Some("Trees"));
         assert!(pack.is_asset_pack());
         assert_eq!(pack.asset_namespace, "89efe5924d3d467c839449ab6ab52e7f");
@@ -1028,11 +831,12 @@ mod tests {
         assert!(plugin.is_plugin());
         assert!(!plugin.is_asset_pack());
         assert_eq!(plugin.engine_range_label().as_deref(), Some("5.5, 5.6"));
-        assert_eq!(plugin.listing_id, None);
+        assert_eq!(plugin.product_type, ProductType::ToolAndPlugin);
         assert_eq!(plugin.category_name, None);
 
         let untitled = items.get(2).unwrap();
         assert_eq!(untitled.title, untitled.asset_id);
+        assert_eq!(untitled.product_type, ProductType::GameTemplate);
         assert!(untitled.engine_versions.is_empty());
         assert_eq!(untitled.engine_range_label(), None);
     }
@@ -1045,105 +849,51 @@ mod tests {
         assert_eq!(items.first().unwrap().product_type, ProductType::Other);
     }
 
-    fn item_in(category: &str, method: &str, listing_id: Option<&str>) -> FabLibraryItem {
-        FabLibraryItem {
-            asset_id: category.into(),
-            asset_namespace: String::new(),
-            title: category.into(),
-            distribution_method: method.into(),
-            url: String::new(),
-            engine_versions: Vec::new(),
-            project_versions: Vec::new(),
-            listing_id: listing_id.map(str::to_string),
-            category_ids: vec![category.into()],
-            category_name: None,
-            product_type: ProductType::Other,
-        }
-    }
-
-    #[test]
-    fn parses_category_tree_by_listing_type() {
-        let taxonomy = parse_category_tree(CATEGORY_TREE).unwrap();
-        let candidates = |category: &str| taxonomy.candidates(&[category.to_string()]);
-        assert_eq!(
-            candidates("cat-trees"),
-            BTreeSet::from([ProductType::ThreeD, ProductType::SpritesAndFlipbooks])
-        );
-        assert_eq!(
-            candidates("cat-nature-plants"),
-            BTreeSet::from([ProductType::ThreeD, ProductType::SpritesAndFlipbooks])
-        );
-        assert_eq!(
-            candidates("cat-variety"),
-            BTreeSet::from([
-                ProductType::MaterialsAndTextures,
-                ProductType::Animation,
-                ProductType::Vfx
-            ])
-        );
-        assert!(candidates("cat-bundle-only").is_empty());
-        assert!(candidates("unknown").is_empty());
-    }
-
-    #[test]
-    fn classifies_library_items() {
-        let taxonomy = parse_category_tree(CATEGORY_TREE).unwrap();
-        let mut items = vec![
-            item_in("cat-trees", "ASSET_PACK", None),
-            item_in("cat-engine-tools", "ASSET_PACK", None),
-            item_in("cat-engine-tools", "CODE_PLUGIN", None),
-            item_in("unknown", "CODE_PLUGIN", None),
-            item_in("cat-ambient", "ASSET_PACK", None),
-            item_in("cat-rpg", "COMPLETE_PROJECT", None),
-            item_in("cat-variety", "ASSET_PACK", Some("listing-vfx")),
-            item_in("cat-variety", "ASSET_PACK", Some("listing-unknown")),
-            item_in("cat-variety", "ASSET_PACK", None),
-            item_in("unknown", "ASSET_PACK", Some("listing-hdri")),
-            item_in("unknown", "ASSET_PACK", None),
-        ];
-        let mut looked_up = Vec::new();
-        classify_library(&mut items, &taxonomy, |listing_id| {
-            looked_up.push(listing_id.to_string());
-            match listing_id {
-                "listing-vfx" => Some("vfx".into()),
-                "listing-hdri" => Some("hdri".into()),
-                _ => None,
-            }
-        });
-        let types: Vec<ProductType> = items.iter().map(|item| item.product_type).collect();
-        assert_eq!(
-            types,
-            [
-                ProductType::ThreeD,
-                ProductType::GameSystem,
-                ProductType::ToolAndPlugin,
-                ProductType::ToolAndPlugin,
-                ProductType::Audio,
-                ProductType::GameTemplate,
-                ProductType::Vfx,
-                ProductType::MaterialsAndTextures,
-                ProductType::MaterialsAndTextures,
-                ProductType::Hdri,
-                ProductType::Other,
-            ]
-        );
-        assert_eq!(
-            looked_up,
-            ["listing-vfx", "listing-unknown", "listing-hdri"]
-        );
-    }
-
     #[test]
     fn maps_listing_types_to_product_types() {
+        let cases = [
+            ("3D", ProductType::ThreeD),
+            ("Material & Textures", ProductType::MaterialsAndTextures),
+            ("Materials & Textures", ProductType::MaterialsAndTextures),
+            ("Sprites & Flipbooks", ProductType::SpritesAndFlipbooks),
+            ("HDRIs", ProductType::Hdri),
+            ("Animations", ProductType::Animation),
+            ("Audio", ProductType::Audio),
+            ("VFX", ProductType::Vfx),
+            ("UI", ProductType::Ui),
+            ("Game Systems", ProductType::GameSystem),
+            ("Game Templates", ProductType::GameTemplate),
+            ("Tools & Plugins", ProductType::ToolAndPlugin),
+            ("Tutorials & Examples", ProductType::TutorialsAndExamples),
+            ("3d-model", ProductType::ThreeD),
+            ("decal", ProductType::MaterialsAndTextures),
+            ("tool-and-plugin", ProductType::ToolAndPlugin),
+        ];
+        for (listing_type, expected) in cases {
+            assert_eq!(
+                ProductType::from_listing_type(listing_type),
+                Some(expected),
+                "{listing_type}"
+            );
+        }
+        assert_eq!(ProductType::from_listing_type("Legacy"), None);
+        assert_eq!(ProductType::from_listing_type(""), None);
+    }
+
+    #[test]
+    fn falls_back_on_distribution_method() {
         assert_eq!(
-            ProductType::from_listing_type("decal"),
-            Some(ProductType::MaterialsAndTextures)
+            ProductType::classify(Some("Legacy"), "CODE_PLUGIN"),
+            ProductType::ToolAndPlugin
         );
         assert_eq!(
-            ProductType::from_listing_type("tutorials-examples"),
-            Some(ProductType::TutorialsAndExamples)
+            ProductType::classify(None, "ASSET_PACK"),
+            ProductType::Other
         );
-        assert_eq!(ProductType::from_listing_type("bundle"), None);
+        assert_eq!(
+            ProductType::classify(Some("VFX"), "COMPLETE_PROJECT"),
+            ProductType::Vfx
+        );
     }
 
     #[test]

@@ -19,6 +19,7 @@
       ],
       "description": "Fixture asset pack",
       "distributionMethod": "ASSET_PACK",
+      "listingType": "3D",
       "images": [],
       "legacyItemId": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
       "projectVersions": [
@@ -72,6 +73,7 @@
       ],
       "description": "Fixture code plugin",
       "distributionMethod": "CODE_PLUGIN",
+      "listingType": "Legacy",
       "images": null,
       "legacyItemId": null,
       "projectVersions": [
@@ -104,6 +106,7 @@
       "assetNamespace": "89efe5924d3d467c839449ab6ab52e7f",
       "description": "",
       "distributionMethod": "COMPLETE_PROJECT",
+      "listingType": "Game Templates",
       "projectVersions": null,
       "source": "fab",
       "title": "  ",
