@@ -909,7 +909,13 @@ impl EmbeddedWebView {
     pub fn set_visible(&self, visible: bool) -> Result<()> {
         self.webview
             .set_visible(visible)
-            .context("Cannot change the web view visibility")
+            .context("Cannot change the web view visibility")?;
+        if !visible {
+            self.webview
+                .focus_parent()
+                .context("Cannot return keyboard focus to the hub window")?;
+        }
+        Ok(())
     }
 }
 
