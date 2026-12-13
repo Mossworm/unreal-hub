@@ -17,6 +17,62 @@ pub const INITIALIZATION_SCRIPT: &str = r#"(() => {
   if (host === 'www.fab.com' || host === 'fab.com') {
     const listingPattern = /\/listings\/([0-9a-fA-F-]{36})(?:[/?#]|$)/;
     const firstLine = (text) => (text || '').split('\n').map((line) => line.trim()).find((line) => line.length > 0) || '';
+    const listingPath = (candidate) => {
+      try {
+        const url = new URL(candidate.href, location.href);
+        return listingPattern.test(url.pathname) ? url.pathname : null;
+      } catch (error) {
+        return null;
+      }
+    };
+    const listingPathsIn = (node) => new Set(Array.from(node.querySelectorAll('a[href]')).map(listingPath).filter(Boolean));
+    const cardRoot = (anchor) => {
+      let card = anchor;
+      while (card.parentElement && card.parentElement !== document.body && listingPathsIn(card.parentElement).size <= 1) {
+        card = card.parentElement;
+      }
+      return card;
+    };
+    const findDownloadButton = (card) => {
+      if (!card) return null;
+      const buttons = Array.from(card.querySelectorAll('button, [role="button"]'));
+      const labelled = buttons.find((button) => /download|다운로드/i.test(
+        [button.getAttribute('aria-label'), button.getAttribute('title'), button.textContent].join(' ')
+      ));
+      if (labelled) return labelled;
+      return buttons.length === 1 ? buttons[0] : null;
+    };
+    const imageSource = (image) => {
+      if (!image) return null;
+      const source = image.currentSrc || image.src || '';
+      return source.startsWith('https://') ? source : null;
+    };
+    const bestThumbnail = (data) => {
+      const groups = [].concat(data && data.thumbnails || [], data && data.medias || []);
+      for (const group of groups) {
+        const images = (group && Array.isArray(group.images) ? group.images : [])
+          .filter((image) => image && typeof image.url === 'string' && image.url.startsWith('https://'))
+          .sort((left, right) => (left.width || 0) - (right.width || 0));
+        if (images.length === 0) continue;
+        const wide = images.find((image) => (image.width || 0) >= 640);
+        return (wide || images[images.length - 1]).url;
+      }
+      return null;
+    };
+    let selectedCard = null;
+    let selectedPath = null;
+    const selectedCardNow = () => {
+      if (selectedCard && selectedCard.isConnected) return selectedCard;
+      const anchor = Array.from(document.querySelectorAll('a[href]')).find((candidate) => listingPath(candidate) === selectedPath);
+      selectedCard = anchor ? cardRoot(anchor) : null;
+      return selectedCard;
+    };
+    const clickPageDownload = () => {
+      const button = findDownloadButton(selectedCardNow());
+      if (!button) return false;
+      button.click();
+      return true;
+    };
     window.addEventListener('click', (event) => {
       if (event.defaultPrevented || event.button !== 0) return;
       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -36,27 +92,37 @@ pub const INITIALIZATION_SCRIPT: &str = r#"(() => {
       if (!match) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const image = anchor.querySelector('img');
-      const related = Array.from(document.querySelectorAll('a[href]')).filter((candidate) => {
-        try {
-          return new URL(candidate.href, location.href).pathname === url.pathname;
-        } catch (error) {
-          return false;
-        }
-      });
+      const id = match[1];
+      const card = cardRoot(anchor);
+      selectedCard = card;
+      selectedPath = url.pathname;
+      const image = anchor.querySelector('img') || card.querySelector('img');
+      const related = Array.from(card.querySelectorAll('a[href]')).filter((candidate) => listingPath(candidate) === url.pathname);
       const titles = [anchor, ...related]
-        .flatMap((candidate) => [candidate.getAttribute('aria-label'), candidate.getAttribute('title'), firstLine(candidate.innerText)])
+        .flatMap((candidate) => [firstLine(candidate.innerText), candidate.getAttribute('title'), candidate.getAttribute('aria-label')])
         .concat(image ? [image.alt] : [])
         .map((text) => (text || '').trim())
         .filter((text) => text.length > 3);
-      const title = titles.reduce((longest, text) => (text.length > longest.length ? text : longest), '');
       post({
         kind: 'listing',
-        id: match[1],
+        id,
         url: url.href,
-        title: title.slice(0, 300),
-        image: image ? (image.currentSrc || image.src || null) : null,
+        title: (titles[0] || '').slice(0, 300),
+        image: imageSource(image),
+        downloadable: !!findDownloadButton(card),
       });
+      fetch('/i/listings/' + encodeURIComponent(id), { credentials: 'include', headers: { accept: 'application/json' } })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => {
+          if (!data) return;
+          post({
+            kind: 'listingDetails',
+            id,
+            title: typeof data.title === 'string' ? data.title.slice(0, 300) : null,
+            image: bestThumbnail(data),
+          });
+        })
+        .catch((error) => console.warn('Unreal Hub cannot load the listing details', error));
     }, true);
     const panelStyle = `
 :host { all: initial; }
@@ -141,7 +207,13 @@ pub const INITIALIZATION_SCRIPT: &str = r#"(() => {
       const node = element('button', 'button ' + spec.style, spec.label);
       node.type = 'button';
       node.disabled = !!spec.disabled;
-      node.addEventListener('click', () => sendAction(spec.action, spec.value));
+      node.addEventListener('click', () => {
+        if (spec.action === 'pageDownload') {
+          sendAction(spec.action, clickPageDownload() ? 'clicked' : 'missing');
+        } else {
+          sendAction(spec.action, spec.value);
+        }
+      });
       return node;
     };
     const blockElement = (spec) => {
@@ -329,11 +401,17 @@ pub struct ListingSelection {
     pub url: String,
     pub title: Option<String>,
     pub image_url: Option<String>,
+    pub downloadable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BridgeMessage {
     Listing(ListingSelection),
+    ListingDetails {
+        id: String,
+        title: Option<String>,
+        image_url: Option<String>,
+    },
     Authorization(String),
     Ready,
     Action {
@@ -489,6 +567,15 @@ enum RawMessage {
         title: Option<String>,
         #[serde(default)]
         image: Option<String>,
+        #[serde(default)]
+        downloadable: bool,
+    },
+    ListingDetails {
+        id: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        image: Option<String>,
     },
     Authorization {
         body: String,
@@ -539,6 +626,10 @@ fn non_empty(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+fn https_only(url: Option<String>) -> Option<String> {
+    non_empty(url).filter(|url| url.starts_with("https://"))
+}
+
 pub fn parse_message(source: &str, body: &str) -> Option<BridgeMessage> {
     let (host, path) = split_url(source)?;
     match serde_json::from_str::<RawMessage>(body).ok()? {
@@ -547,6 +638,7 @@ pub fn parse_message(source: &str, body: &str) -> Option<BridgeMessage> {
             url,
             title,
             image,
+            downloadable,
         } => {
             if !is_fab_host(host) {
                 return None;
@@ -556,8 +648,19 @@ pub fn parse_message(source: &str, body: &str) -> Option<BridgeMessage> {
                 id,
                 url,
                 title: non_empty(title),
-                image_url: non_empty(image).filter(|image| image.starts_with("https://")),
+                image_url: https_only(image),
+                downloadable,
             }))
+        }
+        RawMessage::ListingDetails { id, title, image } => {
+            if !is_fab_host(host) || !is_listing_id(&id) {
+                return None;
+            }
+            Some(BridgeMessage::ListingDetails {
+                id: id.to_ascii_lowercase(),
+                title: non_empty(title),
+                image_url: https_only(image),
+            })
         }
         RawMessage::Authorization { body } => {
             let trusted = host.eq_ignore_ascii_case("www.epicgames.com")
@@ -629,6 +732,7 @@ mod tests {
                 url: format!("https://www.fab.com/listings/{LISTING}"),
                 title: Some("Stone Crusher".into()),
                 image_url: Some("https://media.fab.com/a.jpg".into()),
+                downloadable: false,
             }))
         );
         assert_eq!(
@@ -743,5 +847,29 @@ mod tests {
         assert_eq!(value["colors"]["accent"], "hsla(210, 70%, 50%, 1)");
         assert_eq!(value["blocks"][0]["type"], "buttons");
         assert_eq!(value["blocks"][0]["buttons"][0]["style"], "primary");
+    }
+
+    #[test]
+    fn accepts_listing_details_only_from_fab() {
+        let body = format!(
+            r#"{{"kind":"listingDetails","id":"{}","title":"Rock","image":"http://media.fab.com/a.jpg"}}"#,
+            LISTING.to_uppercase()
+        );
+        assert_eq!(
+            parse_message("https://www.fab.com/library", &body),
+            Some(BridgeMessage::ListingDetails {
+                id: LISTING.into(),
+                title: Some("Rock".into()),
+                image_url: None,
+            })
+        );
+        assert_eq!(parse_message("https://www.epicgames.com/", &body), None);
+        assert_eq!(
+            parse_message(
+                "https://www.fab.com/",
+                r#"{"kind":"listingDetails","id":"../../etc"}"#
+            ),
+            None
+        );
     }
 }

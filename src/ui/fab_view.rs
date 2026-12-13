@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 const ACTION_CLOSE: &str = "close";
 const ACTION_FULL_PAGE: &str = "fullPage";
+const ACTION_PAGE_DOWNLOAD: &str = "pageDownload";
+const PAGE_DOWNLOAD_CLICKED: &str = "clicked";
 const ACTION_CONNECT: &str = "connect";
 const ACTION_CANCEL_CONNECT: &str = "cancelConnect";
 const ACTION_REFRESH: &str = "refresh";
@@ -244,6 +246,11 @@ impl FabView {
     fn handle_message(&mut self, message: WebViewMessage, cx: &mut Context<Self>) {
         match fab_bridge::parse_message(&message.source, &message.body) {
             Some(BridgeMessage::Listing(selection)) => self.select_listing(selection, cx),
+            Some(BridgeMessage::ListingDetails {
+                id,
+                title,
+                image_url,
+            }) => self.apply_listing_details(&id, title, image_url, cx),
             Some(BridgeMessage::Authorization(page)) => self.receive_authorization(&page, cx),
             Some(BridgeMessage::Ready) => {
                 self.pushed_panel = None;
@@ -420,6 +427,29 @@ impl FabView {
         cx.notify();
     }
 
+    fn apply_listing_details(
+        &mut self,
+        id: &str,
+        title: Option<String>,
+        image_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selection) = self
+            .selection
+            .as_mut()
+            .filter(|selection| selection.id == id)
+        else {
+            return;
+        };
+        if title.is_some() {
+            selection.title = title;
+        }
+        if image_url.is_some() {
+            selection.image_url = image_url;
+        }
+        cx.notify();
+    }
+
     fn select_item(&mut self, item: &FabLibraryItem, cx: &mut Context<Self>) {
         let Some(id) = item.listing_id() else {
             return;
@@ -430,6 +460,7 @@ impl FabView {
                 url: item.url.clone(),
                 title: Some(item.title.clone()),
                 image_url: None,
+                downloadable: false,
             },
             cx,
         );
@@ -530,6 +561,13 @@ impl FabView {
         match action {
             ACTION_CLOSE => self.close_panel(cx),
             ACTION_FULL_PAGE => self.open_full_page(cx),
+            ACTION_PAGE_DOWNLOAD => {
+                if value == Some(PAGE_DOWNLOAD_CLICKED) {
+                    self.close_panel(cx);
+                } else {
+                    self.open_full_page(cx);
+                }
+            }
             ACTION_CONNECT => self.connect_account(cx),
             ACTION_CANCEL_CONNECT => self.cancel_connecting(cx),
             ACTION_REFRESH => self.reload_library(cx),
@@ -669,6 +707,10 @@ impl FabView {
                 ],
             }];
         }
+        let downloadable = self
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.downloadable);
         vec![PanelBlock::Card {
             blocks: vec![
                 PanelBlock::Heading {
@@ -679,17 +721,32 @@ impl FabView {
                     .to_string(),
                     check: false,
                 },
-                PanelBlock::muted(tr!(
-                    "아직 내 라이브러리에 없거나, 언리얼 엔진 포맷이 없는 에셋(FBX·glb 등 전용)입니다. 라이브러리에 추가했다면 새로 고침하고, 다른 포맷은 전체 페이지에서 내려받으세요.",
-                    "It is not in your library yet, or it has no Unreal Engine format (FBX, glb and similar only). If you just added it, refresh; download other formats from the full page."
-                )),
+                PanelBlock::muted(if downloadable {
+                    tr!(
+                        "언리얼 엔진 포맷이 없는 에셋(FBX·glb 등 전용)입니다. 다운로드를 눌러 포함된 포맷을 내려받으세요.",
+                        "This asset has no Unreal Engine format (FBX, glb and similar only). Select Download to get the included formats."
+                    )
+                } else {
+                    tr!(
+                        "아직 내 라이브러리에 없거나, 언리얼 엔진 포맷이 없는 에셋(FBX·glb 등 전용)입니다. 라이브러리에 추가했다면 새로 고침하고, 다른 포맷은 전체 페이지에서 내려받으세요.",
+                        "It is not in your library yet, or it has no Unreal Engine format (FBX, glb and similar only). If you just added it, refresh; download other formats from the full page."
+                    )
+                }),
                 PanelBlock::Buttons {
                     buttons: vec![
-                        PanelButton::new(
-                            ACTION_FULL_PAGE,
-                            tr!("전체 페이지로 보기", "Open Full Page"),
-                            ButtonStyle::Primary,
-                        ),
+                        if downloadable {
+                            PanelButton::new(
+                                ACTION_PAGE_DOWNLOAD,
+                                tr!("다운로드", "Download"),
+                                ButtonStyle::Primary,
+                            )
+                        } else {
+                            PanelButton::new(
+                                ACTION_FULL_PAGE,
+                                tr!("전체 페이지로 보기", "Open Full Page"),
+                                ButtonStyle::Primary,
+                            )
+                        },
                         PanelButton::new(
                             ACTION_REFRESH,
                             tr!("새로 고침", "Refresh"),
