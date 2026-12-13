@@ -216,7 +216,7 @@ endpoints.
 
 ## Status
 
-Version 1.4.0, in daily use by the author. Expect rough edges:
+Version 1.5.0, in daily use by the author. Expect rough edges:
 
 - Windows only for now.
 - The installer is unsigned; see the note under Install.
