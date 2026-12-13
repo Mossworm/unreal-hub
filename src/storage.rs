@@ -32,7 +32,7 @@ pub enum Tab {
     #[default]
     Projects,
     Installs,
-    FabWeb,
+    #[serde(alias = "FabWeb")]
     Fab,
 }
 

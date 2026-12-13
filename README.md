@@ -146,7 +146,7 @@ Registry Builds key   (source builds)  ─────┴──▶ engine list �
 Everything runs on your machine. The hub's own settings, project list and logs are in
 `%APPDATA%\UnrealHub`. The only network requests are the update check against GitHub
 Releases, and the Microsoft downloads for Visual Studio Build Tools or .NET when you ask
-the hub to install them. If you sign in to the experimental Fab library, the hub also talks
+the hub to install them. If you connect your account in the experimental Fab tab, the hub also talks
 to Epic Games and Fab servers, and keeps your sign-in session in `%APPDATA%\UnrealHub`,
 encrypted with Windows DPAPI for your user account. There is no telemetry.
 
@@ -193,9 +193,12 @@ in-app updater sees it. The full steps are in [docs/RELEASE.md](docs/RELEASE.md)
 
 ## Experimental: Fab library
 
-The Fab tab lists the Fab assets and plugins you own and can add asset packs to a project's
-`Content` folder and plugins to a project's `Plugins` folder, without the Epic Games
-Launcher. It is experimental, and you use it at your own risk:
+The Fab tab shows fab.com inside the hub. Clicking an asset opens a side panel instead of
+leaving the page. For assets in your library, pick an export target project and a format
+(engine version), then export: asset packs go to the project's `Content` folder and plugins
+to its `Plugins` folder, without the Epic Games Launcher. Connecting your Epic account reuses
+the sign-in of the embedded page, so there is nothing to copy or paste. It is experimental,
+and you use it at your own risk:
 
 - **Unofficial.** It uses Epic Games and Fab web endpoints that are not documented or
   supported for third-party apps. They can change at any time, and the tab can stop working
@@ -207,8 +210,9 @@ Launcher. It is experimental, and you use it at your own risk:
 - **Project files.** Installing writes into your project. Replacing an existing plugin moves
   its folder to the Recycle Bin. Back up or commit your project first.
 
-Engine folders and Epic Games Launcher files are never written. If you do not sign in, the
-hub never contacts Fab.
+Engine folders and Epic Games Launcher files are never written. If you do not connect your
+account, the hub only shows the fab.com page and never calls the Fab library or download
+endpoints.
 
 ## Status
 

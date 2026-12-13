@@ -1,7 +1,6 @@
 use crate::platform;
 use anyhow::{Context as _, Result, anyhow};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -72,22 +71,6 @@ pub enum ProductType {
 }
 
 impl ProductType {
-    pub const ALL: [ProductType; 13] = [
-        ProductType::ThreeD,
-        ProductType::MaterialsAndTextures,
-        ProductType::SpritesAndFlipbooks,
-        ProductType::Hdri,
-        ProductType::Animation,
-        ProductType::Audio,
-        ProductType::Vfx,
-        ProductType::Ui,
-        ProductType::GameSystem,
-        ProductType::GameTemplate,
-        ProductType::ToolAndPlugin,
-        ProductType::TutorialsAndExamples,
-        ProductType::Other,
-    ];
-
     pub fn from_listing_type(listing_type: &str) -> Option<ProductType> {
         let key: String = listing_type
             .chars()
@@ -202,6 +185,10 @@ impl FabLibraryItem {
 
     pub fn engine_range_label(&self) -> Option<String> {
         engine_range_label(&self.engine_versions)
+    }
+
+    pub fn listing_id(&self) -> Option<String> {
+        crate::fab_bridge::listing_id_from_url(&self.url)
     }
 }
 
@@ -733,79 +720,12 @@ pub fn delete_session(data_dir: &Path) -> Result<()> {
     }
 }
 
-const THUMBNAIL_DIRECTORY: &str = "fab_thumbnails";
-const THUMBNAIL_WIDTH: u32 = 192;
-const THUMBNAIL_HEIGHT: u32 = 108;
-const THUMBNAIL_DOWNLOAD_LIMIT: u64 = 32 * 1024 * 1024;
 const THUMBNAIL_HOSTS: [&str; 2] = ["media.fab.com", "cdn1.epicgames.com"];
 
 fn is_allowed_thumbnail_url(url: &str) -> bool {
     url.strip_prefix("https://")
         .and_then(|rest| rest.split(['/', '?', '#']).next())
         .is_some_and(|host| THUMBNAIL_HOSTS.contains(&host.to_ascii_lowercase().as_str()))
-}
-
-fn thumbnail_cache_path(data_dir: &Path, url: &str) -> PathBuf {
-    let digest = Sha256::digest(url.as_bytes());
-    let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    data_dir
-        .join(THUMBNAIL_DIRECTORY)
-        .join(format!("{name}.png"))
-}
-
-pub fn cached_thumbnail(data_dir: &Path, url: &str) -> Result<PathBuf> {
-    if !is_allowed_thumbnail_url(url) {
-        return Err(anyhow!("Thumbnail host is not allowed: {url}"));
-    }
-    let path = thumbnail_cache_path(data_dir, url);
-    if path.is_file() {
-        return Ok(path);
-    }
-    let mut response = agent()
-        .get(url)
-        .call()
-        .with_context(|| format!("Cannot download thumbnail {url}"))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(anyhow!(
-            "Thumbnail download failed with HTTP {status}: {url}"
-        ));
-    }
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(THUMBNAIL_DOWNLOAD_LIMIT)
-        .read_to_vec()
-        .with_context(|| format!("Cannot read thumbnail {url}"))?;
-    write_thumbnail(&bytes, &path).with_context(|| format!("Cannot cache thumbnail {url}"))?;
-    Ok(path)
-}
-
-fn write_thumbnail(bytes: &[u8], path: &Path) -> Result<()> {
-    let thumbnail = image::load_from_memory(bytes)
-        .context("Cannot decode the image")?
-        .resize_to_fill(
-            THUMBNAIL_WIDTH,
-            THUMBNAIL_HEIGHT,
-            image::imageops::FilterType::Triangle,
-        );
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)
-            .with_context(|| format!("Cannot create {}", directory.display()))?;
-    }
-    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
-    thumbnail
-        .save_with_format(&temporary, image::ImageFormat::Png)
-        .with_context(|| format!("Cannot write {}", temporary.display()))?;
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        if let Err(cleanup) = std::fs::remove_file(&temporary) {
-            log::warn!("Cannot remove {}: {cleanup}", temporary.display());
-        }
-        if !path.is_file() {
-            return Err(error).with_context(|| format!("Cannot write {}", path.display()));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -952,36 +872,6 @@ mod tests {
             "https://evil.test/media.fab.com/a.jpg"
         ));
         assert!(!is_allowed_thumbnail_url("file:///C:/a.jpg"));
-    }
-
-    #[test]
-    fn caches_thumbnails_by_url_as_resized_png() {
-        let data_dir = std::env::temp_dir().join(format!(
-            "unreal-hub-thumbnail-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let first = thumbnail_cache_path(&data_dir, "https://media.fab.com/a.jpg");
-        let second = thumbnail_cache_path(&data_dir, "https://media.fab.com/b.jpg");
-        assert_ne!(first, second);
-        assert_eq!(
-            first,
-            thumbnail_cache_path(&data_dir, "https://media.fab.com/a.jpg")
-        );
-        assert!(first.starts_with(data_dir.join(THUMBNAIL_DIRECTORY)));
-
-        let source = image::RgbImage::from_pixel(640, 200, image::Rgb([10, 120, 200]));
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        source
-            .write_to(&mut encoded, image::ImageFormat::Png)
-            .unwrap();
-        write_thumbnail(encoded.get_ref(), &first).unwrap();
-        let cached = image::open(&first).unwrap();
-        assert_eq!(cached.width(), THUMBNAIL_WIDTH);
-        assert_eq!(cached.height(), THUMBNAIL_HEIGHT);
-
-        assert!(write_thumbnail(b"not an image", &second).is_err());
-        assert!(!second.exists());
-        std::fs::remove_dir_all(&data_dir).unwrap();
     }
 
     #[test]

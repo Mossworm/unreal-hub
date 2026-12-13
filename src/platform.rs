@@ -23,6 +23,16 @@ pub struct WebViewBounds {
     pub height: f32,
 }
 
+pub struct WebViewMessage {
+    pub source: String,
+    pub body: String,
+}
+
+pub struct WebViewHooks {
+    pub initialization_script: &'static str,
+    pub on_message: Box<dyn Fn(WebViewMessage)>,
+}
+
 pub fn editor_executable(engine_root: &Path) -> Option<PathBuf> {
     editor_binary_candidates(engine_root)
         .into_iter()

@@ -1,9 +1,8 @@
 pub mod build_dialog;
 pub mod components;
 pub mod dialogs;
-pub mod fab_install_dialog;
+pub mod fab_export_panel;
 pub mod fab_view;
-pub mod fab_web_view;
 pub mod hub_view;
 pub mod installs_view;
 pub mod new_project_dialog;

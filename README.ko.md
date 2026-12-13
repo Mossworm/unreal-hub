@@ -141,7 +141,7 @@ Registry Builds key   (source builds)  ─────┴──▶ engine list �
 모든 작업은 내 컴퓨터에서 이루어집니다. 허브의 설정, 프로젝트 목록, 로그는
 `%APPDATA%\UnrealHub`에 있습니다. 네트워크 요청은 GitHub Releases 업데이트 확인과, 허브에서
 설치를 요청했을 때의 Visual Studio Build Tools·.NET 다운로드(Microsoft)뿐입니다. 실험적 기능인 Fab
-라이브러리에 로그인하면 Epic Games와 Fab 서버에도 접속하며, 로그인 세션을 Windows DPAPI로
+탭에서 계정을 연결하면 Epic Games와 Fab 서버에도 접속하며, 로그인 세션을 Windows DPAPI로
 현재 사용자 계정에 맞춰 암호화해 `%APPDATA%\UnrealHub`에 보관합니다. 텔레메트리는
 없습니다.
 
@@ -188,9 +188,11 @@ powershell -ExecutionPolicy Bypass -File scripts/build-installer.ps1
 
 ## 실험적 기능: Fab 라이브러리
 
-Fab 탭은 내가 가진 Fab 에셋과 플러그인을 보여 주고, Epic Games Launcher 없이 에셋 팩은 프로젝트의
-`Content` 폴더에, 플러그인은 프로젝트의 `Plugins` 폴더에 추가합니다. 실험적 기능이며, 사용에 따른
-책임은 사용자에게 있습니다.
+Fab 탭은 허브 안에서 fab.com을 보여 줍니다. 에셋을 누르면 페이지를 떠나지 않고 사이드 패널이
+열립니다. 내 라이브러리에 있는 에셋은 익스포트 대상 프로젝트와 포맷(엔진 버전)을 고른 뒤 익스포트하면
+Epic Games Launcher 없이 에셋 팩은 프로젝트의 `Content` 폴더에, 플러그인은 `Plugins` 폴더에
+들어갑니다. Epic 계정 연결은 내장 페이지의 로그인을 그대로 쓰므로 코드를 복사해 붙여넣을 필요가
+없습니다. 실험적 기능이며, 사용에 따른 책임은 사용자에게 있습니다.
 
 - **비공식 기능.** 서드파티 앱용으로 공개되거나 지원되지 않는 Epic Games·Fab 웹 엔드포인트를
   사용합니다. 언제든 바뀔 수 있고, 예고 없이 동작하지 않을 수 있습니다.
@@ -201,8 +203,8 @@ Fab 탭은 내가 가진 Fab 에셋과 플러그인을 보여 주고, Epic Games
 - **프로젝트 파일.** 설치하면 프로젝트에 파일을 씁니다. 기존 플러그인을 교체하면 그 폴더는
   휴지통으로 옮겨집니다. 먼저 프로젝트를 백업하거나 커밋해 두세요.
 
-엔진 폴더와 Epic Games Launcher 파일에는 절대 쓰지 않습니다. 로그인하지 않으면 Fab에 접속하지
-않습니다.
+엔진 폴더와 Epic Games Launcher 파일에는 절대 쓰지 않습니다. 계정을 연결하지 않으면 fab.com
+페이지만 보여 주며, Fab 라이브러리·다운로드 API는 호출하지 않습니다.
 
 ## 상태
 

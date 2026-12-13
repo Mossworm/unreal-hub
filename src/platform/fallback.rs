@@ -1,4 +1,4 @@
-use super::WebViewBounds;
+use super::{WebViewBounds, WebViewHooks};
 use crate::toolchain::{ToolchainRequirements, ToolchainStatus};
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
@@ -217,6 +217,7 @@ impl EmbeddedWebView {
         _url: &str,
         _data_directory: PathBuf,
         _bounds: WebViewBounds,
+        _hooks: WebViewHooks,
     ) -> Result<Self> {
         bail!(tr!(
             "이 플랫폼에서는 내장 웹 브라우저를 지원하지 않습니다",
@@ -226,6 +227,18 @@ impl EmbeddedWebView {
 
     pub fn set_bounds(&self, _bounds: WebViewBounds) -> Result<()> {
         Ok(())
+    }
+
+    pub fn load_url(&self, _url: &str) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn evaluate_script(&self, _script: &str) -> Result<()> {
+        Ok(())
+    }
+
+    pub fn url(&self) -> Result<String> {
+        Ok(String::new())
     }
 
     pub fn set_visible(&self, _visible: bool) -> Result<()> {

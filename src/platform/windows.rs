@@ -1,4 +1,4 @@
-use super::WebViewBounds;
+use super::{WebViewBounds, WebViewHooks, WebViewMessage};
 use crate::toolchain::{
     InstanceSummary, ToolVersion, ToolchainRequirements, ToolchainStatus, VisualStudioInstance,
     evaluate, join_windows_arguments, parse_vswhere_instances,
@@ -878,6 +878,7 @@ impl EmbeddedWebView {
         url: &str,
         data_directory: PathBuf,
         bounds: WebViewBounds,
+        hooks: WebViewHooks,
     ) -> Result<Self> {
         std::fs::create_dir_all(&data_directory).with_context(|| {
             format!(
@@ -886,8 +887,20 @@ impl EmbeddedWebView {
             )
         })?;
         let mut context = wry::WebContext::new(Some(data_directory));
+        let WebViewHooks {
+            initialization_script,
+            on_message,
+        } = hooks;
         let webview = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_url(url)
+            .with_initialization_script(initialization_script)
+            .with_ipc_handler(move |request| {
+                let source = request.uri().to_string();
+                on_message(WebViewMessage {
+                    source,
+                    body: request.into_body(),
+                });
+            })
             .with_bounds(webview_rect(bounds))
             .build_as_child(&ParentWindow(parent))
             .context(tr!(
@@ -904,6 +917,24 @@ impl EmbeddedWebView {
         self.webview
             .set_bounds(webview_rect(bounds))
             .context("Cannot resize the web view")
+    }
+
+    pub fn load_url(&self, url: &str) -> Result<()> {
+        self.webview
+            .load_url(url)
+            .with_context(|| format!("Cannot open {url} in the web view"))
+    }
+
+    pub fn evaluate_script(&self, script: &str) -> Result<()> {
+        self.webview
+            .evaluate_script(script)
+            .context("Cannot run a script in the web view")
+    }
+
+    pub fn url(&self) -> Result<String> {
+        self.webview
+            .url()
+            .context("Cannot read the web view address")
     }
 
     pub fn set_visible(&self, visible: bool) -> Result<()> {

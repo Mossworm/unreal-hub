@@ -8,9 +8,7 @@ use crate::ui::components::{Button, Icon, IconButton, icon};
 use crate::ui::dialogs::{
     CacheCleanupDialog, ChangeEngineDialog, ChangeEngineMode, DialogEvent, RemoveEngineDialog,
 };
-use crate::ui::fab_install_dialog::FabInstallDialog;
-use crate::ui::fab_view::{FabEvent, FabView};
-use crate::ui::fab_web_view::FabWebView;
+use crate::ui::fab_view::FabView;
 use crate::ui::installs_view::{InstallsEvent, InstallsView};
 use crate::ui::new_project_dialog::NewProjectDialog;
 use crate::ui::projects_view::{ProjectsEvent, ProjectsView};
@@ -37,7 +35,6 @@ enum Modal {
     RemoveEngine(Entity<RemoveEngineDialog>),
     NewProject(Entity<NewProjectDialog>),
     Build(Entity<BuildDialog>),
-    FabInstall(Entity<FabInstallDialog>),
 }
 
 impl Modal {
@@ -49,7 +46,6 @@ impl Modal {
             Modal::RemoveEngine(view) => view.clone().into(),
             Modal::NewProject(view) => view.clone().into(),
             Modal::Build(view) => view.clone().into(),
-            Modal::FabInstall(view) => view.clone().into(),
         }
     }
 
@@ -61,14 +57,12 @@ impl Modal {
             Modal::RemoveEngine(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
             Modal::NewProject(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
             Modal::Build(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
-            Modal::FabInstall(view) => view.update(cx, |dialog, cx| dialog.confirm(window, cx)),
         }
     }
 
     fn request_close(&self, cx: &mut Context<HubView>) -> bool {
         match self {
             Modal::NewProject(view) => view.update(cx, |dialog, cx| dialog.request_close(cx)),
-            Modal::FabInstall(view) => view.update(cx, |dialog, cx| dialog.request_close(cx)),
             _ => true,
         }
     }
@@ -85,7 +79,6 @@ pub struct HubView {
     tab: Tab,
     projects: Entity<ProjectsView>,
     installs: Entity<InstallsView>,
-    fab_web: Entity<FabWebView>,
     fab: Entity<FabView>,
     modal: Option<Modal>,
     modal_subscription: Option<Subscription>,
@@ -107,7 +100,6 @@ impl HubView {
     ) -> Self {
         let projects = cx.new(|cx| ProjectsView::new(state.clone(), window, cx));
         let installs = cx.new(|cx| InstallsView::new(state.clone(), cx));
-        let fab_web = cx.new(|_| FabWebView::new());
         let fab = cx.new(|cx| FabView::new(state.clone(), cx));
         let tab = state.read(cx).settings.last_tab;
         let focus_handle = cx.focus_handle();
@@ -117,7 +109,6 @@ impl HubView {
             cx.subscribe_in(&state, window, Self::handle_hub_event),
             cx.subscribe_in(&projects, window, Self::handle_projects_event),
             cx.subscribe_in(&installs, window, Self::handle_installs_event),
-            cx.subscribe_in(&fab, window, Self::handle_fab_event),
             cx.observe_in(&state, window, |this, _, window, cx| {
                 this.apply_theme(window, cx);
                 this.apply_language(window, cx);
@@ -160,7 +151,6 @@ impl HubView {
             tab,
             projects,
             installs,
-            fab_web,
             fab,
             modal: None,
             modal_subscription: None,
@@ -184,7 +174,7 @@ impl HubView {
         match view.tab {
             Tab::Installs => state.update(cx, |state, cx| state.ensure_engine_sizes(cx)),
             Tab::Fab => view.fab.update(cx, |fab, cx| fab.ensure_started(cx)),
-            Tab::Projects | Tab::FabWeb => {}
+            Tab::Projects => {}
         }
         view
     }
@@ -471,24 +461,6 @@ impl HubView {
         }
     }
 
-    fn handle_fab_event(
-        &mut self,
-        _fab: &Entity<FabView>,
-        event: &FabEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            FabEvent::AddToProject { item, session } => {
-                let state = self.state.clone();
-                let item = item.clone();
-                let session = session.clone();
-                let dialog = cx.new(|cx| FabInstallDialog::new(state, item, session, cx));
-                self.show_modal(Modal::FabInstall(dialog.clone()), &dialog, window, cx);
-            }
-        }
-    }
-
     fn open_change_engine(
         &mut self,
         key: String,
@@ -743,7 +715,6 @@ impl HubView {
                 Icon::Installs,
                 Tab::Installs,
             ))
-            .child(item("tab-fab-web", "Fab.com", Icon::Globe, Tab::FabWeb))
             .child(item("tab-fab", "Fab", Icon::Cube, Tab::Fab))
     }
 
@@ -800,12 +771,10 @@ impl Render for HubView {
         let content: AnyView = match self.tab {
             Tab::Projects => self.projects.clone().into(),
             Tab::Installs => self.installs.clone().into(),
-            Tab::FabWeb => self.fab_web.clone().into(),
             Tab::Fab => self.fab.clone().into(),
         };
-        let web_visible = self.tab == Tab::FabWeb && self.modal.is_none();
-        self.fab_web
-            .update(cx, |fab_web, _| fab_web.set_visible(web_visible));
+        let web_visible = self.tab == Tab::Fab && self.modal.is_none();
+        self.fab.update(cx, |fab, _| fab.set_visible(web_visible));
         let drop_highlight = theme.highlight;
         let update_banner = self.render_update_banner(&theme, cx);
         div()

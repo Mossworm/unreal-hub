@@ -5,6 +5,7 @@ mod i18n;
 mod dotnet;
 mod engines;
 mod fab;
+mod fab_bridge;
 mod fab_install;
 mod fab_manifest;
 mod paths;
